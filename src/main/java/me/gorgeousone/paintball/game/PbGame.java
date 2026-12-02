@@ -78,7 +78,6 @@ public class PbGame {
 	
 	public void updateUi() {
 		this.equipment = new IngameEquipment(this::onShoot, this::onThrowWaterBomb, kitHandler);
-		createScoreboard();
 		updateAliveScores();
 	}
 	
@@ -143,11 +142,11 @@ public class PbGame {
 		return teams.values();
 	}
 	
-	public void start(PbArena arenaToPlay, TeamQueue teamQueue, int maxHealthPoints) {
+	public void start(PbArena arenaToPlay, TeamQueue teamQueue, int maxHealthPoints, boolean randomTeams) {
 		if (state != GameState.LOBBYING) {
 			throw new IllegalStateException(Message.LOBBY_RUNNING.format());
 		}
-		teamQueue.assignTeams(players, teams);
+		teamQueue.assignTeams(players, teams, randomTeams);
 		teams.values().forEach(t -> t.startGame(arenaToPlay.getSpawns(t.getType()), maxHealthPoints));
 		
 		createScoreboard();
@@ -160,13 +159,24 @@ public class PbGame {
 		});
 		playedArena = arenaToPlay;
 		state = GameState.COUNTING_DOWN;
+		updateRankings();
 	}
 	
+	private static final int RANKING_LINES = 5;
+
+	void addSpectatorBoard(Player player) {
+		gameBoard.addPlayer(player);
+	}
+
+	void removeSpectatorBoard(Player player) {
+		if (gameBoard != null) gameBoard.removePlayer(player);
+	}
+
 	private void createScoreboard() {
-		gameBoard = new GameBoard(3 * teams.size() + 1);
+		gameBoard = new GameBoard(3 * teams.size() + 1 + RANKING_LINES);
 		gameBoard.setTitle("" + ChatColor.GOLD + ChatColor.BOLD + "SUPER PAINTBALL");
 		allPlayers(p -> gameBoard.addPlayer(p));
-		int i = 2;
+		int i = RANKING_LINES + 2;
 		
 		for (TeamType teamType : teams.keySet()) {
 			PbTeam team = teams.get(teamType);
@@ -251,8 +261,11 @@ public class PbGame {
 	}
 	
 	public void damagePlayer(Player target, Player shooter, int bulletDmg) {
-		PbTeam team = getTeam(target.getUniqueId());
+		if (state != GameState.RUNNING) return;
+		UUID targetId = target.getUniqueId();
+		PbTeam team = getTeam(targetId);
 		UUID shooterId = shooter.getUniqueId();
+		if (team == null || !team.isAlive(targetId) || getTeam(shooterId) == null) return;
 		
 		if (!team.hasPlayer(shooterId) || bulletDmg == 9001) {
 			team.damagePlayer(target, shooter, bulletDmg);
@@ -294,6 +307,7 @@ public class PbGame {
 				shooterTeam.prefixColor + shooter.getDisplayName() + ChatColor.WHITE));
 		
 		gameStats.addKill(shooterId, targetId);
+		updateRankings();
 	}
 	
 	public void onTeamKill(PbTeam killedTeam) {
@@ -311,6 +325,13 @@ public class PbGame {
 		allPlayers(p -> p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .5f, 1f));
 		announceWinners(winnerTeam);
 		winnerTeam.getPlayers().forEach(id -> gameStats.setWin(id));
+		List<UUID> ranked = gameStats.rankedPlayers(Integer.MAX_VALUE);
+		allPlayers(p -> {
+			p.sendMessage(ChatColor.GOLD + "Maç sonucu — " + winnerTeam.getType().displayName);
+			for (int i = 0; i < ranked.size(); i++) {
+				p.sendMessage(formatRank(i + 1, ranked.get(i)));
+			}
+		});
 		scheduleRestart();
 	}
 	
@@ -334,22 +355,36 @@ public class PbGame {
 				commandTrigger.triggerPlayerWinCommands(winnerTeam);
 				commandTrigger.triggerPlayerLoseCommands(loserTeam);
 				teams.values().forEach(PbTeam::reset);
-				allPlayers(p -> {
-					gameBoard.removePlayer(p);
-					playedArena.resetSchem();
-					onGameEnd.run();
-				});
+				allPlayers(gameBoard::removePlayer);
+				playedArena.resetSchem();
+				onGameEnd.run();
 				gameBoard = null;
 			}
 		};
 		restartTimer.runTaskLater(plugin, 8 * 20);
 	}
 	
+	private String formatRank(int position, UUID id) {
+		String name = Bukkit.getOfflinePlayer(id).getName();
+		return ChatColor.GRAY + "" + position + ". " + ChatColor.WHITE +
+				(name == null ? id.toString().substring(0, 8) : name) +
+				ChatColor.YELLOW + " " + gameStats.getKills(id) + "/" + gameStats.getDeaths(id);
+	}
+
+	private void updateRankings() {
+		gameBoard.setLine(5, ChatColor.GOLD + "İlk 3 (E/D)");
+		List<UUID> ranked = gameStats.rankedPlayers(3);
+		for (int i = 0; i < ranked.size(); i++) {
+			int line = 4 - i;
+			gameBoard.setLine(line, formatRank(i + 1, ranked.get(i)) + StringUtil.pad(line));
+		}
+	}
+
 	public void updateAliveScores() {
 		if (state == GameState.LOBBYING) {
 			return;
 		}
-		int i = 2;
+		int i = RANKING_LINES + 2;
 		
 		for (TeamType teamType : teams.keySet()) {
 			PbTeam team = teams.get(teamType);

@@ -25,6 +25,7 @@ public class GameStartCommand extends ArgCommand {
 	public GameStartCommand(PbLobbyHandler lobbyHandler) {
 		super("start");
 		this.addArg(new Argument("lobby name", ArgType.STRING).setDefault("~"));
+		this.addFlag("-random");
 		setPermission("paintball.moderator");
 		
 		this.lobbyHandler = lobbyHandler;
@@ -36,6 +37,10 @@ public class GameStartCommand extends ArgCommand {
 		PbLobby lobby;
 		
 		if (lobbyName.equals("~")) {
+			if (!(sender instanceof Player)) {
+				sendUsage(sender);
+				return;
+			}
 			Player player = (Player) sender;
 			lobby = lobbyHandler.getLobby(player.getUniqueId());
 			
@@ -52,7 +57,7 @@ public class GameStartCommand extends ArgCommand {
 			}
 		}
 		try {
-			lobby.startGame();
+			lobby.startGame(usedFlags.contains("random"));
 		} catch (IllegalStateException e) {
 			sender.sendMessage(e.getMessage());
 		}
@@ -60,6 +65,9 @@ public class GameStartCommand extends ArgCommand {
 	
 	@Override
 	protected List<String> onTabComplete(CommandSender sender, String[] stringArgs) {
+		if (stringArgs.length > 0 && stringArgs[stringArgs.length - 1].startsWith("-")) {
+			return super.onTabComplete(sender, stringArgs);
+		}
 		if (stringArgs.length == 1) {
 			return lobbyHandler.getLobbies().stream().map(PbLobby::getName).collect(Collectors.toList());
 		}

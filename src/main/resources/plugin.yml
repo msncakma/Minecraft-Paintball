@@ -3,7 +3,7 @@ version: '${project.version}'
 main: me.gorgeousone.paintball.PaintballPlugin
 api-version: 1.13
 depend: [WorldEdit]
-softdepend: [PlaceholderAPI]
+softdepend: [PlaceholderAPI, Multiverse-Core]
 
 commands:
     paintball:

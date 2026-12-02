@@ -6,7 +6,10 @@ import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
+import java.util.stream.Collectors;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -65,6 +68,21 @@ public class GameStats {
 		revives.merge(playerId, 1, Integer::sum);
 	}
 	
+	public int getKills(UUID playerId) {
+		return kills.getOrDefault(playerId, 0);
+	}
+
+	public int getDeaths(UUID playerId) {
+		return deaths.getOrDefault(playerId, 0);
+	}
+
+	public List<UUID> rankedPlayers(int limit) {
+		return playerGuns.keySet().stream()
+				.sorted(Comparator.comparingInt(this::getKills).reversed()
+						.thenComparingInt(this::getDeaths).thenComparing(id -> id))
+				.limit(limit).collect(Collectors.toList());
+	}
+
 	public void setWin(UUID playerId) {
 		assert playerGuns.containsKey(playerId);
 		isWin.put(playerId, true);

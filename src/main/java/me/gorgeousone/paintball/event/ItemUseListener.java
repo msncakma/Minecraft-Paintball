@@ -26,9 +26,6 @@ public class ItemUseListener implements Listener {
 	
 	@EventHandler
 	public void onPlayerItemUse(PlayerInteractEvent event) {
-		if (!isMainHand(event) || !isRightClick(event.getAction())) {
-			return;
-		}
 		Player player = event.getPlayer();
 		UUID playerId = player.getUniqueId();
 		PbLobby lobby = lobbyHandler.getLobby(playerId);
@@ -36,6 +33,11 @@ public class ItemUseListener implements Listener {
 		if (lobby == null) {
 			return;
 		}
+		if (lobby.isSpectating(playerId)) {
+			event.setCancelled(true);
+			return;
+		}
+		if (!isMainHand(event) || !isRightClick(event.getAction())) return;
 		Equipment equip = lobby.getEquip();
 		
 		if (equip == null) {

@@ -54,14 +54,15 @@ public abstract class ArgCommand extends BaseCommand {
 		Set<String> usedFlags = new HashSet<>();
 		
 		try {
-			for (int i = 0; i < Math.max(inputCount, argCount); i++) {
+			for (int i = 0; i < inputCount || values.size() < argCount; i++) {
 				String input = i < inputCount ? stringArgs[i] : null;
 				
 				if (isFlag(input)) {
 					usedFlags.add(matchFlag(input.toLowerCase()));
 					continue;
 				}
-				values.add(i < argCount ? getArgs().get(i).createValue(input) : new ArgValue(input));
+				int position = values.size();
+				values.add(position < argCount ? getArgs().get(position).createValue(input) : new ArgValue(input));
 			}
 		} catch (IllegalArgumentException e) {
 			sender.sendMessage(e.getMessage());
@@ -88,7 +89,7 @@ public abstract class ArgCommand extends BaseCommand {
 	protected String matchFlag(String input) {
 		for (String flag : flags) {
 			if (flag.equals(input)) {
-				return flag.substring(1);
+				return flag.substring(flag.startsWith("--") ? 2 : 1);
 			}
 		}
 		throw new IllegalArgumentException("No flag '" + input + "' found.");

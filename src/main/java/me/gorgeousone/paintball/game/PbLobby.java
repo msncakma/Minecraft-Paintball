@@ -25,6 +25,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
@@ -47,6 +48,7 @@ public class PbLobby {
 	private Location exitSpawn;
 	private final List<PbArena> arenas;
 	private final PbGame game;
+	private final Set<UUID> spectators = new LinkedHashSet<>();
 	private final TeamQueue teamQueue;
 	private final MapVoting mapVoting;
 	private final PbCountdown countdown;
@@ -83,7 +85,8 @@ public class PbLobby {
 	 */
 	public void updateUi() {
 		this.equipment = new LobbyEquipment(teamQueue::onQueueForTeam, this::onMapVote, this::onSelectKit, this::onQuit, kitHandler);
-		createGameBoard();
+		board.setLine(6, Message.UI_PLAYERS);
+		board.setLine(3, Message.UI_LOBBY);
 		updateLobbyBoard();
 
 		if (game.isRunning()) {
@@ -127,7 +130,31 @@ public class PbLobby {
 	}
 
 	public boolean hasPlayer(UUID playerId) {
-		return game.hasPlayer(playerId);
+		return game.hasPlayer(playerId) || isSpectating(playerId);
+	}
+
+	public boolean isSpectating(UUID playerId) {
+		return spectators.contains(playerId);
+	}
+
+	enum Admission { PLAYER, SPECTATOR, FULL }
+
+	static Admission admission(GameState state, int players, int spectators, int max) {
+		if (players + spectators >= max) return Admission.FULL;
+		return state == GameState.LOBBYING ? Admission.PLAYER : Admission.SPECTATOR;
+	}
+
+	public void hideSpectatorsFrom(Player viewer) {
+		for (UUID id : spectators) {
+			Player spectator = Bukkit.getPlayer(id);
+			if (spectator != null && !id.equals(viewer.getUniqueId())) {
+				viewer.hidePlayer(plugin, spectator);
+			}
+		}
+	}
+
+	public Location getSpectatorSpawn() {
+		return game.getPlayedArena().getSpawns(game.getTeams().iterator().next().getType()).get(0).clone().add(0, 2, 0);
 	}
 
 	/**
@@ -136,25 +163,35 @@ public class PbLobby {
 	public void joinPlayer(Player player) {
 		UUID playerId = player.getUniqueId();
 
-		if (game.hasPlayer(playerId)) {
-			throw new IllegalArgumentException(Message.LOBBY_ALREADY_JOINED.format(name));
+		PbLobby currentLobby = lobbyHandler.getLobby(playerId);
+		if (currentLobby != null) {
+			throw new IllegalArgumentException(Message.LOBBY_ALREADY_JOINED.format(currentLobby.getName()));
 		}
-		//TODO join as spectator?
-		if (game.isRunning()) {
-			throw new IllegalStateException(Message.LOBBY_RUNNING.format());
-		}
-		if (game.size() >= ConfigSettings.MAX_PLAYERS) {
+		Admission admission = admission(game.getState(), game.size(), spectators.size(), ConfigSettings.MAX_PLAYERS);
+		if (admission == Admission.FULL) {
 			throw new IllegalStateException(Message.LOBBY_FULL.format(name));
 		}
+		if (admission == Admission.SPECTATOR) {
+			Location spawn = getSpectatorSpawn();
+			ItemUtil.saveInventory(player, getExitSpawn(), plugin);
+			spectators.add(playerId);
+			Bukkit.getOnlinePlayers().forEach(this::hideSpectatorsFrom);
+			player.setGameMode(GameMode.SPECTATOR);
+			LocationUtil.tpMarked(player, spawn);
+			game.addSpectatorBoard(player);
+			player.sendMessage("Maç devam ediyor. İzleyicisin; maç bitince ana spawna döneceksin.");
+			return;
+		}
 		LocationUtil.tpMarked(player, joinSpawn);
-		player.setGameMode(GameMode.ADVENTURE);
 		Message.LOBBY_YOU_JOIN.send(player, name);
 
 		//first teleport, then replace inventory, in case inventories are saved before world changes
 		new BukkitRunnable() {
 			@Override
 			public void run() {
+				if (!game.hasPlayer(playerId)) return;
 				ItemUtil.saveInventory(player, getExitSpawn(), plugin);
+				player.setGameMode(GameMode.ADVENTURE);
 				equipment.equip(player);
 			}
 		}.runTaskLater(plugin, 2);
@@ -178,6 +215,17 @@ public class PbLobby {
 	public void removePlayer(Player player, boolean doTeleport, boolean isImmediate) {
 		UUID playerId = player.getUniqueId();
 
+		if (spectators.remove(playerId)) {
+			game.removeSpectatorBoard(player);
+			// Restore before returning to the command caller; a quit can happen before the next tick.
+			try {
+				ItemUtil.loadPlayerBackup(player, plugin, doTeleport, true);
+			} finally {
+				Bukkit.getOnlinePlayers().forEach(viewer -> viewer.showPlayer(plugin, player));
+			}
+			Message.PLAYER_LEAVE.send(player, name);
+			return;
+		}
 		if (!game.hasPlayer(playerId)) {
 			throw new IllegalArgumentException("Can't remove player with id: " + playerId + ". They are not in this game");
 		}
@@ -256,6 +304,10 @@ public class PbLobby {
 	}
 
 	public void startGame() {
+		startGame(false);
+	}
+
+	public void startGame(boolean randomTeams) {
 		if (arenas.isEmpty()) {
 			throw new IllegalStateException(Message.LOBBY_ARENA_MISSING.format(name, name));
 		}
@@ -268,10 +320,18 @@ public class PbLobby {
 		countdown.cancel();
 		PbArena arenaToPlay = mapVoting.pickArena(arenas);
 		arenaToPlay.assertIsPlayable();
-		game.start(arenaToPlay, teamQueue, ConfigSettings.PLAYER_HEALTH_POINTS);
+		game.allPlayers(board::removePlayer);
+		game.start(arenaToPlay, teamQueue, ConfigSettings.PLAYER_HEALTH_POINTS, randomTeams);
 	}
 
 	public void returnToLobby() {
+		for (UUID spectator : new LinkedHashSet<>(spectators)) {
+			Player player = Bukkit.getPlayer(spectator);
+			if (player == null) continue;
+			removePlayer(player, true, true);
+			player.sendMessage("Maç bitti. Tekrar oynamak için /pb join " + name + " yaz.");
+		}
+		spectators.clear();
 		game.allPlayers(p -> {
 			LocationUtil.tpTick(p, joinSpawn, plugin);
 			p.getInventory().clear();
@@ -285,7 +345,13 @@ public class PbLobby {
 	}
 
 	public void reset(boolean isImmediate) {
+		for (UUID spectator : new LinkedHashSet<>(spectators)) {
+			Player player = Bukkit.getPlayer(spectator);
+			if (player != null) removePlayer(player, true, isImmediate);
+		}
+		spectators.clear();
 		game.allPlayers(p -> {
+			board.removePlayer(p);
 			ItemUtil.loadPlayerBackup(p, plugin, true, isImmediate);
 			Message.LOBBY_CLOSE.send(p, name);
 		});

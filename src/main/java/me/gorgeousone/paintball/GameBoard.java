@@ -12,6 +12,7 @@ import org.bukkit.scoreboard.Team;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Class to create a scoreboard with a title and indexed lines.
@@ -21,9 +22,14 @@ public class GameBoard {
 	private final Scoreboard board;
 	private final Objective objective;
 	private final Map<Integer, String> lines;
+	private final Map<UUID, Scoreboard> previousBoards = new HashMap<>();
 	
 	public GameBoard(int size) {
-		this.board = Bukkit.getScoreboardManager().getNewScoreboard();
+		this(Bukkit.getScoreboardManager().getNewScoreboard(), size);
+	}
+
+	GameBoard(Scoreboard board, int size) {
+		this.board = board;
 		this.objective = board.registerNewObjective("paintball", "dummy");
 		this.objective.setDisplaySlot(DisplaySlot.SIDEBAR);
 		this.lines = new HashMap<>();
@@ -41,15 +47,28 @@ public class GameBoard {
 	}
 	
 	public void addPlayer(Player player) {
-		player.setScoreboard(board);
+		if (previousBoards.putIfAbsent(player.getUniqueId(), player.getScoreboard()) == null) {
+			player.setScoreboard(board);
+		}
 	}
 	
 	public void removePlayer(Player player) {
-		player.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
+		Scoreboard previous = previousBoards.remove(player.getUniqueId());
+		if (previous == null) {
+			return;
+		}
+		Team team = board.getEntryTeam(player.getName());
+		if (team != null) {
+			team.removeEntry(player.getName());
+		}
+		if (player.getScoreboard() == board) {
+			player.setScoreboard(previous);
+		}
 	}
 	
 	public Team createTeam(String name, ChatColor chatColor) {
 		Team team = board.registerNewTeam(name);
+		// Vanilla TAB falls back to team formatting. Leave explicit list names to their owner.
 		team.setColor(chatColor);
 		return team;
 	}

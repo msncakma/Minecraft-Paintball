@@ -9,6 +9,13 @@ Minecraft Paintball is a fast paced shooter game where 2 teams battle each other
 You can download the latest version of the plugin here:  
 https://www.spigotmc.org/resources/minecraft-paintball.109438/
 
+## ZurnaCraft fork
+
+- `/pb start [lobby]` keeps team preferences. `/pb start [lobby] --random` ignores preferences and randomly balances teams for that round only. Automatic rounds still use the normal rules.
+- During a match the sidebar shows both teams’ remaining players and the top three by eliminations (fewer deaths break ties). The full result is announced at the end.
+- Joining after the roster locks puts you in invisible spectator mode if the lobby has room. At round end you return to the configured exit spawn; run `/pb join <lobby>` to play again. Use `/pb leave` to exit early.
+- Team colors use the match scoreboard and chat formatting. Servers that override tab-list names need to check their TAB configuration separately.
+
 ## Contributing
 
 Any contributions you make are **greatly appreciated**.

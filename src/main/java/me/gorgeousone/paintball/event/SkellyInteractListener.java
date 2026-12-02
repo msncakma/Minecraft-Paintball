@@ -11,6 +11,7 @@ import org.bukkit.entity.ThrownPotion;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerInteractAtEntityEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 
@@ -29,6 +30,13 @@ public class SkellyInteractListener implements Listener {
 	}
 	
 	@EventHandler
+	public void onSpectatorInteract(PlayerInteractEntityEvent event) {
+		UUID id = event.getPlayer().getUniqueId();
+		PbLobby lobby = lobbyHandler.getLobby(id);
+		if (lobby != null && lobby.isSpectating(id)) event.setCancelled(true);
+	}
+
+	@EventHandler
 	public void onEntityInteract(PlayerInteractAtEntityEvent event) {
 		if (!(event.getRightClicked() instanceof ArmorStand)) {
 			return;
@@ -41,6 +49,7 @@ public class SkellyInteractListener implements Listener {
 			return;
 		}
 		event.setCancelled(true);
+		if (lobby.isSpectating(playerId)) return;
 		Equipment equip = lobby.getEquip();
 		
 		if (equip == null) {

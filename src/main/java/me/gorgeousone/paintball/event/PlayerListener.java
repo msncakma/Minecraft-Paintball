@@ -17,6 +17,7 @@ import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.player.PlayerExpChangeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.UUID;
@@ -46,7 +47,7 @@ public class PlayerListener implements Listener {
 		EntityDamageEvent.DamageCause dmgCause = event.getCause();
 		PbLobby lobby = lobbyHandler.getLobby(player.getUniqueId());
 		
-		if (lobby == null || dmgCause == EntityDamageEvent.DamageCause.CUSTOM) {
+		if (lobby == null || (dmgCause == EntityDamageEvent.DamageCause.CUSTOM && !lobby.isSpectating(player.getUniqueId()))) {
 			return;
 		}
 		event.setCancelled(true);
@@ -56,7 +57,9 @@ public class PlayerListener implements Listener {
 		}
 		PbGame game = lobby.getGame();
 		
-		if (game.getState() == GameState.LOBBYING) {
+		if (lobby.isSpectating(player.getUniqueId())) {
+			LocationUtil.tpTick(player, lobby.getSpectatorSpawn(), plugin);
+		} else if (game.getState() == GameState.LOBBYING) {
 			LocationUtil.tpTick(player, lobby.getJoinSpawn(), plugin);
 		} else {
 			PbTeam team = game.getTeam(player.getUniqueId());
@@ -64,6 +67,14 @@ public class PlayerListener implements Listener {
 		}
 	}
 	
+	@EventHandler
+	public void onSpectatorTeleport(PlayerTeleportEvent event) {
+		if (event.getCause() != PlayerTeleportEvent.TeleportCause.SPECTATE) return;
+		UUID id = event.getPlayer().getUniqueId();
+		PbLobby lobby = lobbyHandler.getLobby(id);
+		if (lobby != null && lobby.isSpectating(id)) event.setCancelled(true);
+	}
+
 	@EventHandler
 	public void onPlayerHeal(EntityRegainHealthEvent event) {
 		if (!(event.getEntity() instanceof Player)) {
@@ -101,6 +112,7 @@ public class PlayerListener implements Listener {
 	public void onPlayerJoin(PlayerJoinEvent event) {
 		//TODO check if file searching is expensive
 		ItemUtil.loadPlayerBackup(event.getPlayer(), plugin, true, false);
+		for (PbLobby lobby : lobbyHandler.getLobbies()) lobby.hideSpectatorsFrom(event.getPlayer());
 	}
 	
 	@EventHandler

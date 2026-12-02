@@ -9,6 +9,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerPickupItemEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
@@ -57,6 +58,11 @@ public class InventoryListener implements Listener {
 	}
 	
 	@EventHandler
+	public void onInventoryDrag(InventoryDragEvent event) {
+		if (lobbyHandler.isPlaying(event.getWhoClicked().getUniqueId())) event.setCancelled(true);
+	}
+
+	@EventHandler
 	public void onInventoryEdit(InventoryClickEvent event) {
 		HumanEntity entity = event.getWhoClicked();
 		
@@ -71,6 +77,7 @@ public class InventoryListener implements Listener {
 			return;
 		}
 		event.setCancelled(true);
+		if (lobby.getGame().isRunning() || lobby.isSpectating(playerId)) return;
 		String title = event.getView().getTitle();
 		Inventory inv = event.getInventory();
 		int clickedSlot = event.getSlot();

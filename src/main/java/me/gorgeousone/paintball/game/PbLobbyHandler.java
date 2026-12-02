@@ -92,7 +92,7 @@ public class PbLobbyHandler {
 	
 	public PbGame getGame(UUID playerId) {
 		PbLobby lobby = getLobby(playerId);
-		return lobby == null ? null : lobby.getGame();
+		return lobby == null || lobby.isSpectating(playerId) ? null : lobby.getGame();
 	}
 	
 	public Collection<PbLobby> getLobbies() {

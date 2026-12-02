@@ -173,8 +173,8 @@ public class PbTeam {
 				target.damage(2 * bulletDmg);
 			}
 		} else {
-			knockoutPlayer(target);
 			game.broadcastKill(target, shooter);
+			knockoutPlayer(target);
 		}
 	}
 	

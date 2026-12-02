@@ -55,6 +55,9 @@ public abstract class ItemUtil {
 	public static void saveInventory(Player player, Location spawn, JavaPlugin plugin) {
 		YamlConfiguration backup = new YamlConfiguration();
 		backup.set("gamemode", player.getGameMode().name());
+		backup.set("allow-flight", player.getAllowFlight());
+		backup.set("flying", player.isFlying());
+		backup.set("collidable", player.isCollidable());
 		backup.set("max-health", getPlayerBaseHealth(player));
 		backup.set("health", player.getHealth());
 		backup.set("food", player.getFoodLevel());
@@ -96,9 +99,10 @@ public abstract class ItemUtil {
 		YamlConfiguration backup = YamlConfiguration.loadConfiguration(backupFile);
 		player.setGameMode(GameMode.valueOf(backup.getString("gamemode")));
 
-		if (player.getGameMode() == GameMode.CREATIVE) {
-			player.setAllowFlight(true);
-		}
+		boolean allowFlight = backup.getBoolean("allow-flight", player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR);
+		player.setAllowFlight(allowFlight);
+		player.setFlying(allowFlight && backup.getBoolean("flying", player.getGameMode() == GameMode.SPECTATOR));
+		player.setCollidable(backup.getBoolean("collidable", true));
 		double maxHealth = backup.getDouble("max-health", 20);
 		setPlayerMaxHealth(player, maxHealth);
 		player.setHealth(Math.min(backup.getDouble("health", 20), maxHealth));

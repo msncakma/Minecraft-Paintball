@@ -1,6 +1,7 @@
 package me.gorgeousone.paintball.event;
 
 import me.gorgeousone.paintball.game.PbGame;
+import me.gorgeousone.paintball.game.GameState;
 import me.gorgeousone.paintball.game.PbLobby;
 import me.gorgeousone.paintball.game.PbLobbyHandler;
 import me.gorgeousone.paintball.kit.PbKitHandler;
@@ -53,6 +54,7 @@ public class ProjectileListener implements Listener {
 		//remove ender pearls to prevent teleport
 		//in 1.21.ish cancelling ender pearl tp still resets movement velocity
 		event.getEntity().remove();
+		if (game.getState() != GameState.RUNNING || game.getTeam(playerId) == null) return;
 		
 		if (event.getHitBlock() != null) {
 			game.getTeam(playerId).paintBlock(event.getHitBlock());

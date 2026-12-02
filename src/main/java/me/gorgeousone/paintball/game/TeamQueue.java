@@ -60,10 +60,10 @@ public class TeamQueue {
 		}
 	}
 	
-	public void assignTeams(Collection<UUID> players, Map<TeamType, PbTeam> teams) {
+	public void assignTeams(Collection<UUID> players, Map<TeamType, PbTeam> teams, boolean randomTeams) {
 		int maxPlayerPerTeam = (int) Math.ceil(players.size() / 2f);
 		List<UUID> unassignedPlayers = new LinkedList<>(players);
-		List<UUID> queuedPlayers = new LinkedList<>(teamQueues.keySet());
+		List<UUID> queuedPlayers = randomTeams ? new LinkedList<>() : new LinkedList<>(teamQueues.keySet());
 		Collections.shuffle(queuedPlayers);
 		
 		for (UUID playerId : queuedPlayers) {
