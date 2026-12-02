@@ -1,6 +1,5 @@
 package me.gorgeousone.paintball;
 
-import me.gorgeousone.paintball.team.PbTeam;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -9,7 +8,6 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -55,8 +53,8 @@ public class CommandTrigger {
 		}
 	}
 
-	public void triggerPlayerWinCommands(PbTeam winners) {
-		List<String> playerNames = getPlayerNames(winners.getPlayers());
+	public void triggerPlayerWinCommands(Collection<UUID> winners) {
+		List<String> playerNames = getPlayerNames(winners);
 
 		for (Message command : playerWinCommands) {
 			for (String playerName : playerNames) {
@@ -65,8 +63,14 @@ public class CommandTrigger {
 		}
 	}
 
-	public void triggerPlayerLoseCommands(PbTeam losers) {
-		List<String> playerNames = getPlayerNames(losers.getPlayers());
+	public void triggerIndividualWinCommands(UUID winner) {
+		for (String name : getPlayerNames(List.of(winner))) {
+			for (Message command : playerWinCommands) Bukkit.dispatchCommand(console, command.format(name));
+		}
+	}
+
+	public void triggerPlayerLoseCommands(Collection<UUID> losers) {
+		List<String> playerNames = getPlayerNames(losers);
 
 		for (Message command : playerLoseCommands) {
 			for (String playerName : playerNames) {
@@ -78,7 +82,7 @@ public class CommandTrigger {
 	private List<String> getPlayerNames(Collection<UUID> playerIds) {
 		return playerIds.stream()
 				.map(Bukkit::getPlayer)
-				.filter(Objects::nonNull)
+				.filter(player -> player != null && player.isOnline())
 				.map(Player::getName)
 				.collect(Collectors.toList());
 	}

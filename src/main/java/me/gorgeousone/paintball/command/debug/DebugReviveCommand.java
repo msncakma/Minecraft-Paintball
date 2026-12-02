@@ -30,8 +30,11 @@ public class DebugReviveCommand extends BaseCommand {
 		UUID playerId = player.getUniqueId();
 		PbGame game = lobbyHandler.getGame(player.getUniqueId());
 		
-		if (game != null) {
-			game.revivePlayer((ArmorStand) Bukkit.getEntity(game.getTeam(playerId).getReviveSkellyId(playerId)), player);
+		if (game != null && game.getTeam(playerId) != null) {
+			UUID standId = game.getTeam(playerId).getReviveSkellyId(playerId);
+			if (standId != null && Bukkit.getEntity(standId) instanceof ArmorStand) {
+				game.revivePlayer((ArmorStand) Bukkit.getEntity(standId), player);
+			}
 		}
 	}
 }

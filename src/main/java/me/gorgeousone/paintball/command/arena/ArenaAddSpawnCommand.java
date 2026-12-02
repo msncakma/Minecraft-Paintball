@@ -13,7 +13,6 @@ import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
-import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
@@ -29,13 +28,17 @@ public class ArenaAddSpawnCommand extends ArgCommand {
 	public ArenaAddSpawnCommand(PbArenaHandler arenaHandler) {
 		super("add-spawn");
 		this.addArg(new Argument("arena", ArgType.STRING));
-		this.addArg(new Argument("team", ArgType.STRING));
+		this.addArg(new Argument("ember|ice|neutral", ArgType.STRING));
 		
 		this.arenaHandler = arenaHandler;
 	}
 	
 	@Override
 	protected void executeArgs(CommandSender sender, List<ArgValue> argValues, Set<String> usedFlags) {
+		if (argValues.size() != 2) {
+			sendUsage(sender);
+			return;
+		}
 		Player player = (Player) sender;
 		String arenaName = argValues.get(0).get();
 		
@@ -47,15 +50,20 @@ public class ArenaAddSpawnCommand extends ArgCommand {
 		String teamName = argValues.get(1).get();
 		
 		try {
-			teamType = TeamType.valueOf(teamName.toUpperCase());
+			teamType = teamName.equalsIgnoreCase("neutral") ? null : TeamType.valueOf(teamName.toUpperCase(java.util.Locale.ROOT));
 		} catch (IllegalArgumentException e) {
 			Message.TEAM_MISSING.send(sender, teamName);
 			return;
 		}
 		PbArena arena = arenaHandler.getArena(arenaName);
 		Location spawnPos = player.getLocation();
-		arena.addSpawn(teamType, spawnPos);
-		Message.ARENA_ADD_SPAWN.send(sender, LocationUtil.humanBlockPos(spawnPos), arenaName, teamType.displayName);
+		try {
+			arena.addSpawn(teamType, spawnPos);
+			Message.ARENA_ADD_SPAWN.send(sender, LocationUtil.humanBlockPos(spawnPos), arenaName,
+					teamType == null ? "neutral" : teamType.displayName);
+		} catch (IllegalArgumentException e) {
+			sender.sendMessage(e.getMessage());
+		}
 	}
 	
 	@Override
@@ -64,7 +72,7 @@ public class ArenaAddSpawnCommand extends ArgCommand {
 			case 1:
 				return arenaHandler.getArenas().stream().map(PbArena::getName).collect(Collectors.toList());
 			case 2:
-				return Arrays.stream(TeamType.values()).map(t -> t.name().toLowerCase()).collect(Collectors.toList());
+				return List.of("ember", "ice", "neutral");
 		}
 		return new LinkedList<>();
 	}

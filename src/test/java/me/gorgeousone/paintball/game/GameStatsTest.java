@@ -1,5 +1,7 @@
 package me.gorgeousone.paintball.game;
 
+import me.gorgeousone.paintball.kit.KitType;
+
 import org.junit.Test;
 import java.util.List;
 import java.util.UUID;
@@ -20,4 +22,23 @@ public class GameStatsTest {
         assertEquals(2, stats.getKills(first));
         assertEquals(2, stats.getDeaths(first));
     }
+
+	@Test
+	public void tiesUseCompetitionRanksAndAggregationKeepsRoundSeparate() {
+		GameStats round = new GameStats();
+		GameStats session = new GameStats();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		UUID third = UUID.randomUUID();
+		for (UUID id : java.util.List.of(first, second, third)) round.addPlayer(id, KitType.RIFLE);
+		round.addKill(first, third);
+		round.addKill(second, third);
+		assertEquals(1, round.rank(first));
+		assertEquals(1, round.rank(second));
+		assertEquals(3, round.rank(third));
+		session.accumulate(round);
+		session.accumulate(round);
+		assertEquals(2, session.getKills(first));
+		assertEquals(1, round.getKills(first));
+	}
 }

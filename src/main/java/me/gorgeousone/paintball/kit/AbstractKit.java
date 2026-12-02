@@ -5,6 +5,7 @@ import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Snowball;
 import org.bukkit.util.Vector;
 
 import java.util.Collection;
@@ -69,7 +70,8 @@ public abstract class AbstractKit {
 		long round = team.getRoundId();
 		boolean launched = false;
 		for (int i = 0; i < bulletCount; ++i) {
-			Projectile bullet = player.launchProjectile(team.getType().projectileType);
+			Class<? extends Projectile> projectileType = team.getType() == null ? Snowball.class : team.getType().projectileType;
+			Projectile bullet = player.launchProjectile(projectileType);
 			if (!player.isOnline() || !team.ownsRoundPlayer(playerId, round)) {
 				if (bullet.isValid()) bullet.remove();
 				return false;

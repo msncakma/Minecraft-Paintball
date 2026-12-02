@@ -19,6 +19,7 @@ import me.gorgeousone.paintball.command.game.GameJoinCommand;
 import me.gorgeousone.paintball.command.game.GameLeaveCommand;
 import me.gorgeousone.paintball.command.game.GameStartCommand;
 import me.gorgeousone.paintball.command.game.PlayerStatsCommand;
+import me.gorgeousone.paintball.command.game.SessionCommand;
 import me.gorgeousone.paintball.command.lobby.ListLobbiesCommand;
 import me.gorgeousone.paintball.command.lobby.LobbyCreateCommand;
 import me.gorgeousone.paintball.command.lobby.LobbyDeleteCommand;
@@ -147,6 +148,7 @@ public final class PaintballPlugin extends JavaPlugin {
 		pbCmd.addChild(listCmd);
 		pbCmd.addChild(new GameJoinCommand(lobbyHandler));
 		pbCmd.addChild(new GameStartCommand(lobbyHandler));
+		pbCmd.addChild(new SessionCommand(lobbyHandler));
 		pbCmd.addChild(new GameLeaveCommand(lobbyHandler));
 		pbCmd.addChild(new PlayerStatsCommand(this));
 		pbCmd.addChild(new ReloadCommand(this));

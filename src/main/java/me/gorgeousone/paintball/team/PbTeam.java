@@ -8,6 +8,7 @@ import me.gorgeousone.paintball.kit.PbKitHandler;
 import me.gorgeousone.paintball.util.LocationUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
@@ -31,11 +32,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Class to manage the players of a team. It
- * equips team armor on game start,
- * tracks health (and visualizes it on armor),
- * spawns revive armorstands and
- * manages spectating states.
+ * Holds player health, loadouts and visibility for a round's combat group.
+ * DM uses a neutral group. The round policy governs team scoring, revives and respawns.
  */
 public class PbTeam {
 	
@@ -64,7 +62,8 @@ public class PbTeam {
 		this.playerHealth = new HashMap<>();
 		this.uncoloredArmorSlots = new HashMap<>();
 		this.reviveSkellies = new HashMap<>();
-		this.teamArmorSet = TeamUtil.createColoredArmoSet(teamType.armorColor, ChatColor.WHITE + Message.UI_TEAM + " " + teamType.displayName);
+		this.teamArmorSet = teamType == null ? TeamUtil.createColoredArmoSet(Color.GRAY, "Deathmatch")
+				: TeamUtil.createColoredArmoSet(teamType.armorColor, ChatColor.WHITE + Message.UI_TEAM + " " + teamType.displayName);
 	}
 	
 	public void startGame(List<Location> spawns, int maxHealthPoints) {
@@ -75,7 +74,8 @@ public class PbTeam {
 			if (!ownsRoundPlayer(playerId, round)) continue;
 			Player player = Bukkit.getPlayer(playerId);
 			if (player == null) throw new IllegalStateException("Paintball player went offline.");
-			boolean teleported = LocationUtil.tpWithinWorld(player, spawns.get(i++ % spawns.size()));
+			boolean teleported = LocationUtil.tpWithinWorld(player, spawns.get(i++ % spawns.size()),
+					() -> ownsRoundPlayer(playerId, round));
 			if (!ownsRoundPlayer(playerId, round) || !player.isOnline()) continue;
 			if (!teleported) throw new IllegalStateException("Could not teleport a player to the Paintball arena.");
 			alivePlayers.add(playerId);
@@ -123,7 +123,7 @@ public class PbTeam {
 	public void addPlayer(Player player) {
 		UUID playerId = player.getUniqueId();
 		players.add(playerId);
-		Message.TEAM_JOIN.send(player, teamType.displayName);
+		if (teamType != null) Message.TEAM_JOIN.send(player, teamType.displayName);
 	}
 	
 	public void removePlayer(UUID playerId) {
@@ -216,8 +216,17 @@ public class PbTeam {
 				target.damage(2 * bulletDmg);
 			}
 		} else {
+			// Claim the death before any Bukkit call can re-enter the round.
+			if (!alivePlayers.remove(targetId)) return;
+			long round = game.getRoundId();
 			game.broadcastKill(target, shooter);
-			knockoutPlayer(target);
+			if (!ownsRoundPlayer(targetId, round) || game.getState() != GameState.RUNNING) return;
+			if (game.getRules().respawns()) {
+				setSpectator(target, true);
+				game.scheduleRespawn(this, targetId, round);
+			} else {
+				knockoutPlayer(target);
+			}
 		}
 	}
 	
@@ -246,6 +255,21 @@ public class PbTeam {
 		}
 	}
 	
+	public boolean respawn(Player player, Location spawn, long round) {
+		UUID id = player.getUniqueId();
+		if (!LocationUtil.tpWithinWorld(player, spawn, () -> ownsRoundPlayer(id, round))
+				|| !ownsRoundPlayer(id, round) || !player.isOnline()
+				|| game.getState() != GameState.RUNNING) return false;
+		PlayerInventory inventory = player.getInventory();
+		inventory.clear();
+		healPlayer(player);
+		equipPlayer(player, round);
+		if (!ownsRoundPlayer(id, round) || game.getState() != GameState.RUNNING) return false;
+		setSpectator(player, false);
+		alivePlayers.add(id);
+		return true;
+	}
+
 	private void paintArmor(UUID playerId) {
 		Player player = Bukkit.getPlayer(playerId);
 		PlayerInventory inv = player.getInventory();
@@ -328,7 +352,7 @@ public class PbTeam {
 		if (!player.isOnline() || !ownsRoundPlayer(player.getUniqueId(), round)) return;
 		
 		inv.setItem(0, kitType.getGun());
-		inv.setItem(1, PbKitHandler.getWaterBombs());
+		if (!game.getRules().respawns()) inv.setItem(1, PbKitHandler.getWaterBombs());
 		inv.setItem(8, teamArmorSet[2]);
 		inv.setArmorContents(teamArmorSet);
 	}

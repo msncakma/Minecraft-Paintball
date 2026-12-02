@@ -10,6 +10,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 public class LocationUtil {
@@ -22,6 +25,17 @@ public class LocationUtil {
 
 	public static final String TELEPORT_MARKER = "paintball-teleport";
 	private static MetadataValue TELEPORT_META;
+
+	// Bukkit teleports on the server thread can call back into Paintball before they move the player.
+	private static final Map<UUID, TeleportScope> ARENA_TELEPORTS = new HashMap<>();
+
+	private static final class TeleportScope {
+		private Location destination;
+
+		private TeleportScope(Location destination) {
+			this.destination = destination;
+		}
+	}
 
 	public static void createTpMarker(JavaPlugin plugin) {
 		TELEPORT_META = new FixedMetadataValue(plugin, true);
@@ -65,7 +79,38 @@ public class LocationUtil {
 		return world.equals(location.getWorld()) && tpMarked(player, location) && world.equals(player.getWorld());
 	}
 
+	public static boolean tpWithinWorld(Player player, Location location, BooleanSupplier ownsRoundPlayer) {
+		UUID id = player.getUniqueId();
+		World world = player.getWorld();
+		if (!world.equals(location.getWorld()) || !ownsRoundPlayer.getAsBoolean()) return false;
+
+		TeleportScope scope = new TeleportScope(player.getLocation().clone());
+		TeleportScope parent = ARENA_TELEPORTS.put(id, scope);
+		try {
+			return teleportMarked(player, location) && ownsRoundPlayer.getAsBoolean()
+					&& world.equals(player.getWorld());
+		} finally {
+			if (parent == null) ARENA_TELEPORTS.remove(id);
+			else ARENA_TELEPORTS.put(id, parent);
+
+			// A nested lobby return, exit or rejoin can finish before Bukkit applies the arena move.
+			if (player.isOnline()) {
+				if (!ownsRoundPlayer.getAsBoolean() && !scope.destination.equals(player.getLocation())) {
+					tpMarked(player, scope.destination);
+				}
+				if (parent != null) parent.destination = player.getLocation().clone();
+			}
+		}
+	}
+
 	public static boolean tpMarked(Player player, Location location) {
+		TeleportScope scope = ARENA_TELEPORTS.get(player.getUniqueId());
+		boolean teleported = teleportMarked(player, location);
+		if (teleported && scope != null) scope.destination = player.getLocation().clone();
+		return teleported;
+	}
+
+	private static boolean teleportMarked(Player player, Location location) {
 		boolean alreadyMarked = player.hasMetadata(TELEPORT_MARKER);
 		if (!alreadyMarked) player.setMetadata(TELEPORT_MARKER, TELEPORT_META);
 		try {

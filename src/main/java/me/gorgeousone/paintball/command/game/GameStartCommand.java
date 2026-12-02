@@ -27,12 +27,17 @@ public class GameStartCommand extends ArgCommand {
 		this.addArg(new Argument("lobby name", ArgType.STRING).setDefault("~"));
 		this.addFlag("-random");
 		setPermission("paintball.moderator");
+		setPlayerRequired(false);
 		
 		this.lobbyHandler = lobbyHandler;
 	}
 	
 	@Override
 	protected void executeArgs(CommandSender sender, List<ArgValue> argValues, Set<String> usedFlags) {
+		if (argValues.size() != 1) {
+			sendUsage(sender);
+			return;
+		}
 		String lobbyName = argValues.get(0).get();
 		PbLobby lobby;
 		

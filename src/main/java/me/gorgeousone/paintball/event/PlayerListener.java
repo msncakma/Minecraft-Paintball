@@ -5,7 +5,6 @@ import me.gorgeousone.paintball.game.PbGame;
 import me.gorgeousone.paintball.game.PbLobby;
 import me.gorgeousone.paintball.game.PbLobbyHandler;
 import me.gorgeousone.paintball.kit.PbKitHandler;
-import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.util.ItemUtil;
 import me.gorgeousone.paintball.util.LocationUtil;
 import org.bukkit.Location;
@@ -70,9 +69,8 @@ public class PlayerListener implements Listener {
 		} else if (state == GameState.LOBBYING) {
 			destination = lobby.getJoinSpawn();
 		} else {
-			PbTeam team = game.getTeam(id);
-			if (team == null) return;
-			destination = game.getPlayedArena().getSpawns(team.getType()).get(0);
+			destination = game.spawnFor(id);
+			if (destination == null) return;
 		}
 		LocationUtil.tpTick(player, destination, plugin,
 				() -> lobby.hasMembership(id, membership) && game.getRoundId() == round && game.getState() == state);

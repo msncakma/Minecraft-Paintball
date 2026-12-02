@@ -38,6 +38,7 @@ public class GameStats {
 	}
 	
 	public void addPlayer(UUID playerId, KitType gunType) {
+		if (playerGuns.containsKey(playerId)) return;
 		playerGuns.put(playerId, gunType);
 		shotsFired.put(playerId, 0);
 		bulletHits.put(playerId, 0);
@@ -76,11 +77,35 @@ public class GameStats {
 		return deaths.getOrDefault(playerId, 0);
 	}
 
+	Comparator<UUID> performanceOrder() {
+		return Comparator.comparingInt(this::getKills).reversed().thenComparingInt(this::getDeaths);
+	}
+
 	public List<UUID> rankedPlayers(int limit) {
-		return playerGuns.keySet().stream()
-				.sorted(Comparator.comparingInt(this::getKills).reversed()
-						.thenComparingInt(this::getDeaths).thenComparing(id -> id))
+		return playerGuns.keySet().stream().sorted(performanceOrder().thenComparing(UUID::compareTo))
 				.limit(limit).collect(Collectors.toList());
+	}
+
+	public int rank(UUID id) {
+		return 1 + (int) playerGuns.keySet().stream().filter(other -> performanceOrder().compare(other, id) < 0).count();
+	}
+
+	GameStats snapshot() {
+		GameStats copy = new GameStats();
+		copy.accumulate(this);
+		copy.isWin.putAll(isWin);
+		return copy;
+	}
+
+	void accumulate(GameStats round) {
+		for (UUID id : round.playerGuns.keySet()) {
+			addPlayer(id, round.playerGuns.get(id));
+			kills.merge(id, round.getKills(id), Integer::sum);
+			deaths.merge(id, round.getDeaths(id), Integer::sum);
+			shotsFired.merge(id, round.shotsFired.get(id), Integer::sum);
+			bulletHits.merge(id, round.bulletHits.get(id), Integer::sum);
+			revives.merge(id, round.revives.get(id), Integer::sum);
+		}
 	}
 
 	public void setWin(UUID playerId) {

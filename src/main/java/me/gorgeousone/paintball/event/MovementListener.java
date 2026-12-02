@@ -25,11 +25,12 @@ public class MovementListener implements Listener {
 		Player player = event.getPlayer();
 		PbGame game = lobbyHandler.getGame(player.getUniqueId());
 		
-		if (game == null || game.getState() != GameState.COUNTING_DOWN) {
+		if (game == null || (game.getState() != GameState.COUNTING_DOWN && !game.isPaused())) {
 			return;
 		}
 		Location from = event.getFrom();
 		Location to = event.getTo();
+		if (to == null || event instanceof org.bukkit.event.player.PlayerTeleportEvent) return;
 		to.setX(from.getX());
 		to.setZ(from.getZ());
 		event.setTo(to);

@@ -27,7 +27,7 @@ public class ChatListener implements Listener {
 		UUID playerId = player.getUniqueId();
 		PbGame game = lobbyHandler.getGame(playerId);
 		
-		if (game == null || !game.isRunning()) {
+		if (game == null || !game.isRunning() || game.getTeam(playerId) == null) {
 			return;
 		}
 		PbTeam team = game.getTeam(playerId);

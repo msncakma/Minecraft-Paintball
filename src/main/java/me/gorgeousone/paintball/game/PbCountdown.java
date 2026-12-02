@@ -1,5 +1,6 @@
 package me.gorgeousone.paintball.game;
 
+import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -15,7 +16,7 @@ public class PbCountdown {
 	private int secondsLeft;
 
 	public PbCountdown(Consumer<Integer> onTick, Runnable onTimeOut, JavaPlugin plugin) {
-		this(onTick, onTimeOut, tick -> plugin.getServer().getScheduler().runTaskTimer(plugin, tick, 0, 20));
+		this(onTick, onTimeOut, tick -> Bukkit.getScheduler().runTaskTimer(plugin, tick, 0, 20));
 	}
 
 	PbCountdown(Consumer<Integer> onTick, Runnable onTimeOut, Function<Runnable, BukkitTask> schedule) {

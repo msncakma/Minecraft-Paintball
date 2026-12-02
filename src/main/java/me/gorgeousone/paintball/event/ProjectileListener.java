@@ -55,10 +55,10 @@ public class ProjectileListener implements Listener {
 		//in 1.21.ish cancelling ender pearl tp still resets movement velocity
 		projectile.remove();
 		int bulletDmg = getBulletDmg(projectile);
-		if (game.getState() != GameState.RUNNING || game.getTeam(playerId) == null) return;
+		if (game.getState() != GameState.RUNNING) return;
 		
 		if (event.getHitBlock() != null) {
-			game.getTeam(playerId).paintBlock(event.getHitBlock());
+			game.paintBlock(playerId, event.getHitBlock());
 			return;
 		}
 		if (!(event.getHitEntity() instanceof Player)) {

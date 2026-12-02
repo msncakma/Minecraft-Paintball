@@ -124,14 +124,22 @@ public class PbLobbyHandler {
 		return null;
 	}
 	
+	void linkLoadedArenas(PbLobby lobby, List<PbArena> arenas) {
+		for (PbArena arena : arenas) link(lobby, arena);
+	}
+
 	public void linkArena(PbLobby lobby, PbArena arena) {
+		link(lobby, arena);
+		saveLobby(lobby);
+	}
+
+	private void link(PbLobby lobby, PbArena arena) {
 		for (PbLobby other : lobbies.values()) {
 			if (other.getArenas().contains(arena)) {
 				throw new IllegalArgumentException(Message.ARENA_ALREADY_LINKED.format(arena.getName(), lobby.getName()));
 			}
 		}
 		lobby.linkArena(arena);
-		saveLobby(lobby);
 	}
 	
 	public void unlinkArena(PbArena arena) {

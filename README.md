@@ -11,10 +11,30 @@ https://www.spigotmc.org/resources/minecraft-paintball.109438/
 
 ## ZurnaCraft fork
 
-- `/pb start [lobby]` keeps team preferences. `/pb start [lobby] --random` ignores preferences and randomly balances teams for that round only. Automatic rounds still use the normal rules.
-- During a match the sidebar shows both teams’ remaining players and the top three by eliminations (fewer deaths break ties). The full result is announced at the end.
-- Once the arena is ready, late arrivals can join as invisible spectators if the lobby has room. At round end you return to the configured exit spawn if it is in the world you joined from, or to your original position otherwise; run `/pb join <lobby>` to play again. Use `/pb leave` to exit early.
-- Team colors use the match scoreboard and chat formatting. Servers that override tab-list names need to check their TAB configuration separately.
+### Modes and rounds
+
+| Mode | Rules | Result at the time limit |
+| --- | --- | --- |
+| `elimination` | Team friendly fire is blocked. Water bombs heal or revive teammates. Eliminating the other team ends the round. | More surviving players wins. Equal survivor counts draw. |
+| `tdm` | Enemy eliminations count toward the team's score limit. Players respawn. | More team eliminations wins. Equal scores draw. |
+| `dm` | Each player competes individually. Eliminations count toward the player's score limit. Players respawn. | Among online players still on the round roster, most eliminations wins, then fewest deaths. Equal leading records or an empty eligible roster draw. |
+
+TDM and DM kits have no water bombs. Respawn tries safe unoccupied points after the configured delay and prefers the point farthest from living players. A point must be at least two blocks from every living player. If the first attempt fails, the game retries after one second. A second failure cancels the round. Spawn protection expires on the gameplay clock or on the player's first successful shot. The sidebar shows the mode, timer, spectator count, individual rankings, and team scores or survivors where applicable.
+
+Run `/pb arena add-spawn <arena> <ember|ice|neutral>` at each spawn point with `paintball.configure`. DM uses `neutral` only. Check the one-based indexes with `/pb arena list-spawns <arena>` and remove points with `/pb arena remove-spawn <arena> <ember|ice|neutral> <index>`. Legacy arena YAML still loads. Neutral points are stored in `spawns.neutral`. Spawns must be in the lobby and arena world, with safe footing and headroom. DM, TDM and exact-team profiles need a distinct point per starter. Team spawn lists may overlap if enough distinct blocks can be assigned across both teams. The flexible elimination profile can reuse safe points within a team.
+
+### Commands and sessions
+
+- `/pb start [lobby]` starts one round using the configured profile and the lobby's arena vote. `--random` overrides its team policy for that round. When an ordinary round ends, late spectators exit and get their original inventory back. Participants return to the lobby.
+- `/pb session start <lobby>` starts an explicit series. Each new round follows the lobby's linked arena order, wraps at the end, and skips unavailable or incompatible arenas. If none is usable, the series ends. Late joins with room spectate until the round boundary. The series keeps each member's original inventory snapshot across rounds.
+- `/pb session pause|resume|stop|status <lobby>` controls or inspects the session. Pause suspends combat, the round clock and continuation into the next round. The result display and arena cleanup can finish while paused. Stop cancels active work and returns session members to the lobby. The same stop command can stop an ordinary round. A session waits at the lobby if too few players remain and continues when enough join. Use `/pb leave` to exit Paintball and restore your inventory.
+- `/pb session configure <lobby> <elimination|tdm|dm> <team-size> <capacity> <score> <seconds> <respawn-seconds> <protection-seconds> <rounds> <intermission-seconds> <preserve|shuffle|balanced>` updates an idle lobby. Session commands use `paintball.moderator`. Configuration additionally uses `paintball.configure`.
+
+A team size of `0` gives a flexible roster and is required in DM. Set `1`, `2`, `3` or another positive N for exactly N players per team. Capacity is 2–128 and must cover the whole exact roster. Flexible rosters use the server minimum, bounded by their capacity. The score range is 1–1000, the round time is 1–3600 seconds, the respawn delay is 1–30 seconds, and protection is 0–10 seconds. A session supports 1–50 rounds and a 0–300 second intermission after the round result display. `preserve` keeps previous teams and honors queued preferences where space permits. `shuffle` redraws teams each round. `balanced` distributes players by session standings in alternating pairs. Standalone elimination remains the default when a lobby has no profile.
+
+Profiles can also be specified under a lobby in `lobbies.yml`. Set `round.mode`, `team-size`, `capacity`, `score-limit`, `seconds`, `respawn-seconds` and `protection-seconds` within `round`. Set `rounds`, `intermission-seconds` and `team-policy` within `session`. Rotation order follows the `arenas` list. An unconfigured lobby uses flexible elimination with a 300-second clock. Explicit sessions default to three rounds, a ten-second intermission and `preserve`.
+
+Round and session rankings use eliminations descending, deaths ascending, and shared competition ranks (1, 1, 3). Session rankings aggregate completed rounds in memory. Team session results use round wins, with tied totals producing a draw. DM has individual results only. Existing YAML player totals update once per completed round and keep the kills and deaths of players who left. Reward recipients are the eligible online players at the moment the result is decided. Commands run once when the result display ends or the completed round is stopped. A recipient who leaves Paintball can still receive the reward while online. Players offline when their reward is dispatched are skipped. Rejoining cannot add a recipient or replay a skipped reward. Stopping an unfinished round records no result and runs no end or reward commands.
 
 ## Player recovery and arena cleanup
 

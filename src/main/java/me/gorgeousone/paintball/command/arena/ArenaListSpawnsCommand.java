@@ -52,6 +52,11 @@ public class ArenaListSpawnsCommand extends ArgCommand {
 				++i;
 			}
 		}
+		StringUtil.msgPlain(sender, "Neutral (DM)");
+		List<Location> neutral = arena.getNeutralSpawns();
+		for (int i = 0; i < neutral.size(); i++) {
+			StringUtil.msgPlain(sender, (i + 1) + " %s", LocationUtil.humanBlockPos(neutral.get(i)));
+		}
 	}
 	
 	@Override

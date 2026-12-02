@@ -2,10 +2,8 @@ package me.gorgeousone.paintball.game;
 
 import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.equipment.SlotClickEvent;
-import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.team.TeamType;
 import me.gorgeousone.paintball.util.ItemUtil;
-import org.bukkit.Bukkit;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -60,32 +58,51 @@ public class TeamQueue {
 		}
 	}
 	
-	public void assignTeams(Collection<UUID> players, Map<TeamType, PbTeam> teams, boolean randomTeams) {
-		int maxPlayerPerTeam = (int) Math.ceil(players.size() / 2f);
-		List<UUID> unassignedPlayers = new LinkedList<>(players);
-		List<UUID> queuedPlayers = randomTeams ? new LinkedList<>() : new LinkedList<>(teamQueues.keySet());
-		Collections.shuffle(queuedPlayers);
-		
-		for (UUID playerId : queuedPlayers) {
-			PbTeam team = teams.get(teamQueues.get(playerId));
-			
-			if (team.size() < maxPlayerPerTeam) {
-				team.addPlayer(Bukkit.getPlayer(playerId));
-				unassignedPlayers.remove(playerId);
+	public enum Policy { PRESERVE, SHUFFLE, BALANCED }
+
+	public Map<UUID, TeamType> plan(Collection<UUID> players, Policy policy, Map<UUID, TeamType> previous,
+	                                GameStats sessionStats) {
+		List<UUID> ordered = new LinkedList<>(players);
+		ordered.sort(UUID::compareTo);
+		if (policy == Policy.SHUFFLE) Collections.shuffle(ordered);
+		if (policy == Policy.BALANCED && sessionStats != null) ordered.sort(sessionStats.performanceOrder());
+
+		Map<UUID, TeamType> assignment = new HashMap<>();
+		int limit = (players.size() + 1) / 2;
+		int ember = 0;
+		int ice = 0;
+
+		if (policy == Policy.PRESERVE) {
+			for (UUID id : ordered) {
+				TeamType preferred = previous.getOrDefault(id, teamQueues.get(id));
+				if (preferred == TeamType.EMBER && ember < limit) {
+					assignment.put(id, preferred);
+					ember++;
+				} else if (preferred == TeamType.ICE && ice < limit) {
+					assignment.put(id, preferred);
+					ice++;
+				}
 			}
 		}
-		List<PbTeam> shuffledTeams = new LinkedList<>(teams.values());
-		Collections.shuffle(shuffledTeams);
-		Collections.shuffle(unassignedPlayers);
-		
-		for (PbTeam team : shuffledTeams) {
-			while (team.size() < maxPlayerPerTeam && unassignedPlayers.size() > 0) {
-				team.addPlayer(Bukkit.getPlayer(unassignedPlayers.remove(0)));
+		for (UUID id : ordered) {
+			if (assignment.containsKey(id)) continue;
+			// Snake through the standings in balanced mode (1/4/5 and 2/3/6).
+			boolean emberFirst = policy != Policy.BALANCED || ember % 2 == 0;
+			if (ember < ice || (ember == ice && emberFirst)) {
+				assignment.put(id, TeamType.EMBER);
+				ember++;
+			} else {
+				assignment.put(id, TeamType.ICE);
+				ice++;
 			}
 		}
+		return assignment;
+	}
+
+	void clear() {
 		teamQueues.clear();
 	}
-	
+
 	public void removePlayer(UUID playerId) {
 		teamQueues.remove(playerId);
 	}

@@ -38,6 +38,7 @@ public class PbArena {
 
 	private enum Reservation { IDLE, ACTIVE, RESETTING, QUARANTINED }
 	private final Map<TeamType, List<Location>> teamSpawns;
+	private final List<Location> neutralSpawns = new ArrayList<>();
 	
 	public PbArena(String name, File schemFile, Location schemPos, JavaPlugin plugin, PbArenaHandler arenaHandler) {
 		this.plugin = plugin;
@@ -76,6 +77,11 @@ public class PbArena {
 			}
 			teamSpawns.put(teamType, spawns);
 		}
+		for (Location spawn : other.neutralSpawns) {
+			Location copy = spawn.clone().add(dist);
+			copy.setWorld(this.schemPos.getWorld());
+			neutralSpawns.add(copy);
+		}
 	}
 	
 	public String getName() {
@@ -92,12 +98,37 @@ public class PbArena {
 	
 	public void addSpawn(TeamType teamType, Location spawnPos) {
 		assertIdle();
-		LocationUtil.cleanSpawn(spawnPos);
-		teamSpawns.computeIfAbsent(teamType, v -> new ArrayList<>());
-		teamSpawns.get(teamType).add(spawnPos);
+		if (!schemPos.getWorld().equals(spawnPos.getWorld())) {
+			throw new IllegalArgumentException("Doğma noktası arena dünyasında olmalı.");
+		}
+		Location spawn = LocationUtil.cleanSpawn(spawnPos.clone());
+		List<Location> spawns = teamType == null ? neutralSpawns : teamSpawns.get(teamType);
+		if (spawns.stream().anyMatch(existing -> existing.distanceSquared(spawn) < 1)) {
+			throw new IllegalArgumentException("Bu doğma noktası zaten kayıtlı.");
+		}
+		spawns.add(spawn);
 		arenaHandler.saveArena(this);
 	}
-	
+
+	public Location removeSpawn(TeamType teamType, int index) {
+		assertIdle();
+		List<Location> spawns = teamType == null ? neutralSpawns : teamSpawns.get(teamType);
+		if (index < 1 || index > spawns.size()) throw new IllegalArgumentException("Geçersiz doğma noktası numarası.");
+		Location removed = spawns.remove(index - 1);
+		arenaHandler.saveArena(this);
+		return removed;
+	}
+
+	public List<Location> getNeutralSpawns() {
+		return List.copyOf(neutralSpawns);
+	}
+
+	public void assertSchematicExists() {
+		if (!schemFile.isFile()) {
+			throw new IllegalArgumentException(Message.ARENA_SCHEM_MISSING.format(schemFile.getName(), name));
+		}
+	}
+
 	public void setupSchem() {
 		try {
 			SchemUtil.pasteSchemWithBackup(schemFile, schemPos, name, plugin);
@@ -176,6 +207,10 @@ public class PbArena {
 				spawn.setWorld(schemPos.getWorld());
 			}
 		}
+		for (Location spawn : neutralSpawns) {
+			spawn.add(dist);
+			spawn.setWorld(schemPos.getWorld());
+		}
 		setupSchem();
 	}
 	
@@ -210,6 +245,10 @@ public class PbArena {
 			}
 			spawnsSection.set(teamType.name().toLowerCase(), spawnStrings);
 		}
+		if (!neutralSpawns.isEmpty()) {
+			spawnsSection.set("neutral", neutralSpawns.stream()
+					.map(spawn -> ConfigUtil.spawnToYmlString(spawn, false)).collect(java.util.stream.Collectors.toList()));
+		}
 	}
 	
 	public static PbArena fromYml(String name,
@@ -239,7 +278,7 @@ public class PbArena {
 			TeamType teamType;
 			List<String> spawnStrings;
 			try {
-				teamType = ConfigUtil.teamTypeFromYml(teamName);
+				teamType = teamName.equals("neutral") ? null : ConfigUtil.teamTypeFromYml(teamName);
 				spawnStrings = spawnsSection.getStringList(teamName);
 			} catch (IllegalArgumentException e) {
 				throw new IllegalArgumentException(String.format("Could not load arena %s: %s", name, e.getMessage()));
@@ -247,7 +286,8 @@ public class PbArena {
 			try {
 				for (String spawnString : spawnStrings) {
 					Location spawn = ConfigUtil.spawnFromYmlString(spawnString, arena.getSchemPos().getWorld());
-					arena.teamSpawns.get(teamType).add(LocationUtil.cleanSpawn(spawn));
+					List<Location> spawns = teamType == null ? arena.neutralSpawns : arena.teamSpawns.get(teamType);
+					spawns.add(LocationUtil.cleanSpawn(spawn));
 				}
 			} catch (IllegalArgumentException e) {
 				throw new IllegalArgumentException(String.format("Could not load arena %s team %s spawns: %s", arena, teamName, e.getMessage()));

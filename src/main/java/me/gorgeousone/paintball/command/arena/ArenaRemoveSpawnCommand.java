@@ -12,7 +12,6 @@ import me.gorgeousone.paintball.util.LocationUtil;
 import org.bukkit.Location;
 import org.bukkit.command.CommandSender;
 
-import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
@@ -28,7 +27,7 @@ public class ArenaRemoveSpawnCommand extends ArgCommand {
 	public ArenaRemoveSpawnCommand(PbArenaHandler arenaHandler) {
 		super("remove-spawn");
 		this.addArg(new Argument("arena", ArgType.STRING));
-		this.addArg(new Argument("team", ArgType.STRING));
+		this.addArg(new Argument("ember|ice|neutral", ArgType.STRING));
 		this.addArg(new Argument("spawn index", ArgType.INTEGER));
 		
 		this.arenaHandler = arenaHandler;
@@ -36,6 +35,10 @@ public class ArenaRemoveSpawnCommand extends ArgCommand {
 	
 	@Override
 	protected void executeArgs(CommandSender sender, List<ArgValue> argValues, Set<String> usedFlags) {
+		if (argValues.size() != 3) {
+			sendUsage(sender);
+			return;
+		}
 		String arenaName = argValues.get(0).get();
 		
 		if (!arenaHandler.containsArena(arenaName)) {
@@ -46,26 +49,20 @@ public class ArenaRemoveSpawnCommand extends ArgCommand {
 		String teamName = argValues.get(1).get();
 		
 		try {
-			teamType = TeamType.valueOf(teamName.toUpperCase());
+			teamType = teamName.equalsIgnoreCase("neutral") ? null : TeamType.valueOf(teamName.toUpperCase(java.util.Locale.ROOT));
 		} catch (IllegalArgumentException e) {
 			Message.TEAM_MISSING.send(sender, teamName);
 			return;
 		}
 		PbArena arena = arenaHandler.getArena(arenaName);
-		List<Location> spawns = arena.getSpawns(teamType);
-		
-		if (spawns.isEmpty()) {
-			Message.TEAM_SPAWN_MISSING.send(sender, teamType.displayName, arenaName);
-			return;
-		}
 		int spawnIndex = argValues.get(2).getInt();
-		
-		if (spawnIndex < 1 || spawnIndex > spawns.size()) {
-			Message.TEAM_SPAWN_BAD_INDEX.send(sender, spawnIndex, teamType.displayName, spawns.size(), arenaName);
-			return;
+		try {
+			Location spawnPos = arena.removeSpawn(teamType, spawnIndex);
+			Message.TEAM_SPAWN_REMOVE.send(sender, spawnIndex, teamType == null ? "neutral" : teamType.displayName,
+					arenaName, LocationUtil.humanBlockPos(spawnPos));
+		} catch (IllegalArgumentException e) {
+			sender.sendMessage(e.getMessage());
 		}
-		Location spawnPos = spawns.remove(spawnIndex - 1);
-		Message.TEAM_SPAWN_REMOVE.send(sender, spawnIndex, teamType.displayName, arenaName, LocationUtil.humanBlockPos(spawnPos));
 	}
 	
 	@Override
@@ -74,9 +71,9 @@ public class ArenaRemoveSpawnCommand extends ArgCommand {
 			case 1:
 				return arenaHandler.getArenas().stream().map(PbArena::getName).collect(Collectors.toList());
 			case 2:
-				return Arrays.stream(TeamType.values()).map(t -> t.name().toLowerCase()).collect(Collectors.toList());
+				return List.of("ember", "ice", "neutral");
 			case 3:
-				return Arrays.asList("1", "2", "3");
+				return List.of("1", "2", "3");
 		}
 		return new LinkedList<>();
 	}

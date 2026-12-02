@@ -12,9 +12,15 @@ Bu akışlar Bukkit çağrı sırasını modelleyen test doubles ile sınanır. 
 
 ## Oyun modları ve oturumlar
 
-- [ ] Eleme, TDM ve FFA kurallarını ortak tur motoruna taşı. Elemede dost ateşi engelini ve su bombasıyla canlandırmayı koru. TDM/FFA'da ölüm başına tek skor, süre/skor sınırı ve güvenli yeniden doğuş uygula.
-- [ ] Takımlı modlara 1v1, 2v2, 3v3 ve NvN tam kadro profilleri, FFA'ya ayrı kapasite ve tarafsız doğma noktaları ekle. Başlatmadan önce kadro ve doğma noktalarını doğrula. Varsayılan eleme profilinin esnek başlangıcını koru.
-- [ ] Oturum üyeliğini tur kadrosundan ayır. Geç gelenleri sonraki tur için sıraya al. Birden çok tur, arena rotasyonu, dengeli takım politikaları, duraklatma ve kontrollü bitiş ekle. Tur galibiyetlerini oturum sonucundan ayır ve eşit K/D'ye ortak sıra ver.
+- [x] Eleme, TDM ve FFA kurallarını ortak tur motoruna taşı. Elemede dost ateşi engelini ve su bombasıyla canlandırmayı koru. TDM/FFA'da ölüm başına tek skor, süre/skor sınırı ve güvenli yeniden doğuş uygula.
+- [x] Takımlı modlara 1v1, 2v2, 3v3 ve NvN tam kadro profilleri, FFA'ya ayrı kapasite ve tarafsız doğma noktaları ekle. Başlatmadan önce kadro ve doğma noktalarını doğrula. Varsayılan eleme profilinin esnek başlangıcını koru.
+- [x] Oturum üyeliğini tur kadrosundan ayır. Geç gelenleri sonraki tur için sıraya al. Birden çok tur, arena rotasyonu, dengeli takım politikaları, duraklatma ve kontrollü bitiş ekle. Tur galibiyetlerini oturum sonucundan ayır ve eşit K/D'ye ortak sıra ver.
+
+Worker testleri, önceki turun mermi ve yeniden doğuş çağrılarının elenmesini, aynı ölümün bir kez sayılmasını, korumayı bitiren ilk başarılı atışı, güvenli nokta bulunamadığında tek yeniden denemeyi, süre beraberliğini, kesin kadro ve nötr doğma kapasitesini doğruluyor. Oturum testleri arena temizliği, izleyici terfisi ve sonraki rezervasyonun çağrı sırasını, çıkıştan sonra kadro beklemeyi, yedek dosyasının tur arasında korunmasını ve tek maç izleyicisinin çıkışını kapsıyor.
+
+- [x] Tamamlanan turun YAML istatistiklerini ve çevrimiçi ödül alıcılarını sonuç anında sabitle. Normal bitişte ve sonuç ekranında durdurmada komutları bir kez tetikle. Paintball'dan ayrılan alıcı çevrimiçiyse ödül alabilir. Komut çalıştırılırken çevrimdışı olan alıcı atlanır ve yeniden girişte ödül tekrarlanmaz. Yarım kalan tur sonuç ve komut üretmez.
+- [x] FFA zaman aşımında kazananı çevrimiçi aktif tur kadrosundan seç, ayrılan oyuncunun K/D geçmişini koru. Çakışan takım doğma noktalarından geçerli 1v1 ve 2v2 yerleşimi seç.
+- [x] Başlangıç ve yeniden doğuş teleportu içinden durdurmada, dış çağrı döndükten sonra lobi veya çıkış konumuna dön. Tur ve kadro sahipliğini kaybeden çağrı ekipman değiştirmez. Worker testleri aynı oyuncunun hızlı yeniden girişini ve yeni üyeliğinin korunmasını kapsar.
 
 ## Menü ve sunum
 
@@ -31,4 +37,6 @@ Bu akışlar Bukkit çağrı sırasını modelleyen test doubles ile sınanır. 
 
 - [ ] İzole sunucuda envanter eklentisiyle iki dünyaya farklı eşya, zırh ve offhand koy. Önce normal dünya geçişiyle lobiye gel, katıl, oyun içinde portal ve dış teleport iptalini, ayrıldıktan sonra iki dünya envanterini karşılaştır. İlk iki tick içinde çıkış/yeniden giriş, iptal edilen dönüş ve yerinde kurtarma, tur ortası kopma ve sonuç sayacındaki kapanışta XP, efekt, uçuş ve çarpışmayı doğrula.
 - [ ] İki istemciyle normal ve rastgele eleme başlangıcı, son eleme ve canlandırma, geç izleyici görünürlüğü, önceki turun mermisi/su bombası, canlandırma standı, pano iadesini doğrula. Geçersiz schematic ile karantinayı ve dosya onarıldıktan sonra yönetici resetini gerçek WorldEdit üzerinden sına.
-- [ ] TAB/msnChat ve gelecekteki menü, mod, oturum ve MariaDB özelliklerini izole ortamda doğrula.
+- [ ] İzole sunucuda gerçek istemcilerle TDM ve DM vuruşlarını, yeniden doğuşu ve korumayı, güvenli nokta doluyken yeniden denemeyi, kenar blok ve dünya sınırı koşullarını, nötr arenayı, tur rotasyonunu, izleyici terfisini, duraklatmayı ve skor panosunu doğrula.
+- [ ] İzole Paper sunucusunda başlangıç ve yeniden doğuş teleportu olayının içinden oturumu durdur. Gerçek istemcide son lobi/çıkış konumunu ve ekipmanı kontrol et. Hızlı ayrılma ve yeniden katılmada son konumu ve yeni üyeliği doğrula.
+- [ ] TAB/msnChat, menü ve MariaDB özelliklerini izole ortamda doğrula.
