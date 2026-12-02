@@ -21,6 +21,7 @@ public class GameLeaveCommand extends ArgCommand {
 	
 	public GameLeaveCommand(PbLobbyHandler lobbyHandler) {
 		super("leave");
+		addFlag("-here");
 		this.lobbyHandler = lobbyHandler;
 	}
 	
@@ -31,9 +32,13 @@ public class GameLeaveCommand extends ArgCommand {
 		PbLobby lobby = lobbyHandler.getLobby(playerId);
 		
 		if (lobby == null) {
-			Message.NOT_IN_LOBBY.send(sender);
+			if (!lobbyHandler.recoverPlayer(player, usedFlags.contains("here"))) Message.NOT_IN_LOBBY.send(sender);
 			return;
 		}
-		lobby.removePlayer(player, true, false);
+		if (usedFlags.contains("here")) {
+			player.sendMessage("Use /pb leave first to exit the Paintball lobby.");
+			return;
+		}
+		lobby.removePlayer(player, true);
 	}
 }

@@ -18,6 +18,7 @@ import org.bukkit.ChatColor;
 import org.bukkit.Sound;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scoreboard.Team;
@@ -51,6 +52,11 @@ public class PbGame {
 	private final Runnable onGameEnd;
 	private Equipment equipment;
 	private PbArena playedArena;
+	private long roundId;
+	private boolean cleaningRound;
+	private BukkitRunnable roundCountdown;
+	private BukkitRunnable restartTimer;
+	private final Set<Projectile> projectiles = new HashSet<>();
 	
 	private GameStats gameStats;
 	private PbTeam winnerTeam;
@@ -100,22 +106,18 @@ public class PbGame {
 	}
 	
 	public void removePlayer(UUID playerId) {
-		if (!players.contains(playerId)) {
+		if (!players.remove(playerId)) {
 			return;
 		}
 		Player player = Bukkit.getPlayer(playerId);
 
-		if (isRunning()) {
-			if (!getTeam(playerId).isAlive(playerId)) {
-				showPlayer(player);
-			}
-			getTeam(playerId).removePlayer(playerId);
+		PbTeam team = getTeam(playerId);
+		try {
+			if (team != null) team.removePlayer(playerId);
+		} finally {
+			if (gameBoard != null && player != null) gameBoard.removePlayer(player);
 			updateAliveScores();
 		}
-		if (gameBoard != null) {
-			gameBoard.removePlayer(player);
-		}
-		players.remove(playerId);
 	}
 	
 	public GameState getState() {
@@ -146,23 +148,54 @@ public class PbGame {
 		if (state != GameState.LOBBYING) {
 			throw new IllegalStateException(Message.LOBBY_RUNNING.format());
 		}
-		teamQueue.assignTeams(players, teams, randomTeams);
-		teams.values().forEach(t -> t.startGame(arenaToPlay.getSpawns(t.getType()), maxHealthPoints));
-		
-		createScoreboard();
-		startCountdown();
-		gameStats = new GameStats();
-		
-		allPlayers(p -> {
-			Message.MAP_ANNOUNCE.send(p, ChatColor.WHITE + arenaToPlay.getSpacedName() + StringUtil.MSG_COLOR);
-			gameStats.addPlayer(p.getUniqueId(), kitHandler.getKitType(p.getUniqueId()));
-		});
+		arenaToPlay.reserve();
 		playedArena = arenaToPlay;
+		long expectedRound = ++roundId;
 		state = GameState.COUNTING_DOWN;
-		updateRankings();
+		try {
+			teamQueue.assignTeams(players, teams, randomTeams);
+			for (PbTeam team : List.copyOf(teams.values())) {
+				if (expectedRound != roundId) return;
+				team.startGame(arenaToPlay.getSpawns(team.getType()), maxHealthPoints);
+			}
+			if (expectedRound != roundId) return;
+			if (players.isEmpty()) {
+				finishRound();
+				return;
+			}
+			createScoreboard();
+			gameStats = new GameStats();
+			allPlayers(p -> {
+				Message.MAP_ANNOUNCE.send(p, ChatColor.WHITE + arenaToPlay.getSpacedName() + StringUtil.MSG_COLOR);
+				gameStats.addPlayer(p.getUniqueId(), kitHandler.getKitType(p.getUniqueId()));
+			});
+			updateRankings();
+			startCountdown();
+		} catch (RuntimeException e) {
+			if (expectedRound == roundId) finishRound();
+			throw e;
+		}
 	}
-	
+
+	public long getRoundId() {
+		return roundId;
+	}
+
+	public void trackProjectile(Projectile projectile) {
+		// Projectiles which despawned without a hit no longer need to be retained.
+		projectiles.removeIf(Projectile::isDead);
+		projectiles.add(projectile);
+	}
+
+	public boolean consumeProjectile(Projectile projectile) {
+		return projectiles.remove(projectile);
+	}
+
 	private static final int RANKING_LINES = 5;
+
+	boolean canSpectate() {
+		return gameBoard != null && !cleaningRound;
+	}
 
 	void addSpectatorBoard(Player player) {
 		gameBoard.addPlayer(player);
@@ -198,11 +231,13 @@ public class PbGame {
 	//TODO find nice wrapper class?
 	private void startCountdown() {
 		allPlayers(p -> p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .5f, 1f));
-		BukkitRunnable countdown = new BukkitRunnable() {
+		long expectedRound = roundId;
+		roundCountdown = new BukkitRunnable() {
 			int time = 8 * 10;
 			
 			@Override
 			public void run() {
+				if (expectedRound != roundId || state != GameState.COUNTING_DOWN) return;
 				if (time == 80) {
 					allPlayers(p -> p.sendTitle(Message.UI_TITLE_GUNS[0], Message.UI_TITLE_GUNS[1]));
 				} else if (time == 40) {
@@ -211,8 +246,9 @@ public class PbGame {
 				time -= 1;
 				
 				if (time <= 0) {
-					setRunning();
 					this.cancel();
+					roundCountdown = null;
+					setRunning();
 					return;
 				}
 				if (time % 10 == 0) {
@@ -220,7 +256,7 @@ public class PbGame {
 				}
 			}
 		};
-		countdown.runTaskTimer(plugin, 0, 2);
+		roundCountdown.runTaskTimer(plugin, 0, 2);
 	}
 	
 	private void setRunning() {
@@ -239,7 +275,7 @@ public class PbGame {
 		Player player = event.getPlayer();
 		UUID playerId = player.getUniqueId();
 		
-		if (state != GameState.RUNNING || !getTeam(playerId).isAlive(playerId)) {
+		if (state != GameState.RUNNING || getTeam(playerId) == null || !getTeam(playerId).isAlive(playerId)) {
 			event.setCancelled(true);
 			return;
 		}
@@ -247,7 +283,7 @@ public class PbGame {
 		List<Player> coplayers = players.stream().map(Bukkit::getPlayer).collect(Collectors.toList());
 		boolean didShoot = PbKitHandler.getKit(kitType).launchShot(player, getTeam(playerId), coplayers);
 		
-		if (didShoot) {
+		if (didShoot && state == GameState.RUNNING && hasPlayer(playerId)) {
 			gameStats.addGunShot(playerId);
 		}
 	}
@@ -255,7 +291,7 @@ public class PbGame {
 	private void onThrowWaterBomb(SlotClickEvent event) {
 		UUID playerId = event.getPlayer().getUniqueId();
 		
-		if (state != GameState.RUNNING || !getTeam(playerId).isAlive(playerId)) {
+		if (state != GameState.RUNNING || getTeam(playerId) == null || !getTeam(playerId).isAlive(playerId)) {
 			event.setCancelled(true);
 		}
 	}
@@ -268,8 +304,9 @@ public class PbGame {
 		if (team == null || !team.isAlive(targetId) || getTeam(shooterId) == null) return;
 		
 		if (!team.hasPlayer(shooterId) || bulletDmg == 9001) {
-			team.damagePlayer(target, shooter, bulletDmg);
+			// A lethal hit can complete and save the round inside damagePlayer.
 			gameStats.addBulletHit(shooterId);
+			team.damagePlayer(target, shooter, bulletDmg);
 		}
 	}
 	
@@ -279,7 +316,7 @@ public class PbGame {
 		}
 		PbTeam team = getTeam(healer.getUniqueId());
 		
-		if (team.hasPlayer(target.getUniqueId())) {
+		if (team != null && team.hasPlayer(target.getUniqueId())) {
 			team.healPlayer(target);
 		}
 	}
@@ -290,9 +327,10 @@ public class PbGame {
 		}
 		PbTeam team = getTeam(healer.getUniqueId());
 		
-		if (team.hasReviveSkelly(skelly)) {
+		if (team != null && team.hasReviveSkelly(skelly)) {
+			long expectedRound = roundId;
 			team.revivePlayer(skelly);
-			gameStats.addRevive(healer.getUniqueId());
+			if (roundId == expectedRound) gameStats.addRevive(healer.getUniqueId());
 		}
 	}
 	
@@ -332,7 +370,11 @@ public class PbGame {
 				p.sendMessage(formatRank(i + 1, ranked.get(i)));
 			}
 		});
-		scheduleRestart();
+		try {
+			gameStats.save(plugin);
+		} finally {
+			scheduleRestart();
+		}
 	}
 	
 	private void announceWinners(PbTeam winningTeam) {
@@ -346,24 +388,72 @@ public class PbGame {
 	}
 	
 	private void scheduleRestart() {
-		BukkitRunnable restartTimer = new BukkitRunnable() {
+		long expectedRound = roundId;
+		restartTimer = new BukkitRunnable() {
 			@Override
 			public void run() {
-				gameStats.save(plugin);
-				state = GameState.LOBBYING;
-				commandTrigger.triggerGameEndCommands();
-				commandTrigger.triggerPlayerWinCommands(winnerTeam);
-				commandTrigger.triggerPlayerLoseCommands(loserTeam);
-				teams.values().forEach(PbTeam::reset);
-				allPlayers(gameBoard::removePlayer);
-				playedArena.resetSchem();
-				onGameEnd.run();
-				gameBoard = null;
+				if (expectedRound != roundId || state != GameState.OVER) return;
+				restartTimer = null;
+				try {
+					commandTrigger.triggerGameEndCommands();
+					if (expectedRound != roundId) return;
+					commandTrigger.triggerPlayerWinCommands(winnerTeam);
+					if (expectedRound != roundId) return;
+					commandTrigger.triggerPlayerLoseCommands(loserTeam);
+				} finally {
+					if (expectedRound == roundId) {
+						finishRound();
+					}
+				}
 			}
 		};
 		restartTimer.runTaskLater(plugin, 8 * 20);
 	}
-	
+
+	private void finishRound() {
+		cleanupRound();
+		onGameEnd.run();
+	}
+
+	private void cleanupRound() {
+		if (playedArena == null || cleaningRound) return;
+		PbArena arena = playedArena;
+		cleaningRound = true;
+		roundId++;
+		state = GameState.OVER;
+		BukkitRunnable countdown = roundCountdown;
+		BukkitRunnable restart = restartTimer;
+		roundCountdown = null;
+		restartTimer = null;
+		GameBoard board = gameBoard;
+		gameBoard = null;
+		gameStats = null;
+		winnerTeam = null;
+		loserTeam = null;
+		List<Projectile> remainingProjectiles = List.copyOf(projectiles);
+		projectiles.clear();
+		try {
+			if (countdown != null) clean("round countdown", countdown::cancel);
+			if (restart != null) clean("round restart timer", restart::cancel);
+			for (Projectile projectile : remainingProjectiles) clean("projectile", projectile::remove);
+			for (PbTeam team : teams.values()) clean("team " + team.getType(), team::reset);
+			if (board != null) clean("scoreboard", board::clearPlayers);
+			clean("arena " + arena.getName(), arena::resetSchemAfterRound);
+		} finally {
+			playedArena = null;
+			cleaningRound = false;
+			state = GameState.LOBBYING;
+		}
+	}
+
+	private void clean(String component, Runnable cleanup) {
+		try {
+			cleanup.run();
+		} catch (RuntimeException e) {
+			plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not clean Paintball " + component, e);
+		}
+	}
+
 	private String formatRank(int position, UUID id) {
 		String name = Bukkit.getOfflinePlayer(id).getName();
 		return ChatColor.GRAY + "" + position + ". " + ChatColor.WHITE +
@@ -381,9 +471,7 @@ public class PbGame {
 	}
 
 	public void updateAliveScores() {
-		if (state == GameState.LOBBYING) {
-			return;
-		}
+		if (gameBoard == null) return;
 		int i = RANKING_LINES + 2;
 		
 		for (TeamType teamType : teams.keySet()) {
@@ -395,25 +483,29 @@ public class PbGame {
 	}
 	
 	public void hidePlayer(Player player) {
-		allPlayers(p -> p.hidePlayer(player));
+		allPlayers(p -> p.hidePlayer(plugin, player));
 	}
 	
 	public void showPlayer(Player player) {
-		allPlayers(p -> p.showPlayer(player));
+		allPlayers(p -> p.showPlayer(plugin, player));
 	}
 	
+	void stopRound() {
+		cleanupRound();
+	}
+
 	public void reset() {
-		teams.values().forEach(PbTeam::reset);
-		
-		if (gameBoard != null) {
-			allPlayers(p -> gameBoard.removePlayer(p));
+		try {
+			cleanupRound();
+		} finally {
+			players.clear();
 		}
-		players.clear();
 	}
-	
+
 	public void allPlayers(Consumer<Player> consumer) {
-		for (UUID playerId : players) {
-			consumer.accept(Bukkit.getPlayer(playerId));
+		for (UUID playerId : new HashSet<>(players)) {
+			Player player = Bukkit.getPlayer(playerId);
+			if (player != null && players.contains(playerId)) consumer.accept(player);
 		}
 	}
 	

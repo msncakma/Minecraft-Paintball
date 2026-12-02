@@ -1,67 +1,68 @@
 package me.gorgeousone.paintball.game;
 
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
 
-/**
- * Class to create a countdown where custom actions can be performed each second and when the countdown is over.
- */
 public class PbCountdown {
-	
-	private final JavaPlugin plugin;
-	private int secondsLeft;
+
+	private final Function<Runnable, BukkitTask> schedule;
 	private final Consumer<Integer> onTick;
 	private final Runnable onTimeOut;
-	private BukkitRunnable timer;
-	private boolean isRunning;
-	
-	public PbCountdown(Consumer<Integer> onTick, Runnable onTimerOut, JavaPlugin plugin) {
+	private Tick activeTick;
+	private int secondsLeft;
+
+	public PbCountdown(Consumer<Integer> onTick, Runnable onTimeOut, JavaPlugin plugin) {
+		this(onTick, onTimeOut, tick -> plugin.getServer().getScheduler().runTaskTimer(plugin, tick, 0, 20));
+	}
+
+	PbCountdown(Consumer<Integer> onTick, Runnable onTimeOut, Function<Runnable, BukkitTask> schedule) {
 		this.onTick = onTick;
-		this.onTimeOut = onTimerOut;
-		this.plugin = plugin;
+		this.onTimeOut = onTimeOut;
+		this.schedule = schedule;
 	}
-	
-	
+
 	public boolean isRunning() {
-		return isRunning;
+		return activeTick != null;
 	}
-	
+
 	public void start(int seconds) {
-		if (isRunning()) {
-			return;
-		}
-		isRunning = true;
+		if (isRunning()) return;
 		secondsLeft = seconds;
-		
-		timer = new BukkitRunnable() {
-			@Override
-			public void run() {
-				if (!isRunning) {
-					return;
-				}
-				onTick.accept(secondsLeft);
-				
-				if (secondsLeft <= 0) {
-					this.cancel();
-					isRunning = false;
-					onTimeOut.run();
-				}
-				secondsLeft -= 1;
-			}
-		};
-		timer.runTaskTimer(plugin, 0, 20);
+		Tick tick = new Tick();
+		tick.task = schedule.apply(tick);
+		activeTick = tick;
 	}
-	
+
 	public void cancel() {
-		if (isRunning) {
-			isRunning = false;
-			timer.cancel();
+		if (activeTick != null) {
+			Tick tick = activeTick;
+			activeTick = null;
+			tick.task.cancel();
 		}
 	}
-	
-	public Object getSecondsLeft() {
+
+	public int getSecondsLeft() {
 		return secondsLeft;
+	}
+
+	private final class Tick implements Runnable {
+		private BukkitTask task;
+
+		@Override
+		public void run() {
+			if (activeTick != this) return;
+			onTick.accept(secondsLeft);
+			if (activeTick != this) return;
+
+			if (secondsLeft <= 0) {
+				cancel();
+				onTimeOut.run();
+			} else {
+				secondsLeft--;
+			}
+		}
 	}
 }

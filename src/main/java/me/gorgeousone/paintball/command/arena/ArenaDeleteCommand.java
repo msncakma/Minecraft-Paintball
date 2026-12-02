@@ -36,7 +36,11 @@ public class ArenaDeleteCommand extends ArgCommand {
 		String arenaName = argValues.get(0).get();
 		
 		try {
-			lobbyHandler.unlinkArena(arenaHandler.getArena(arenaName));
+			PbArena arena = arenaHandler.getArena(arenaName);
+			if (arena != null) {
+				arena.assertIdle();
+				lobbyHandler.unlinkArena(arena);
+			}
 			arenaHandler.removeArena(arenaName);
 			Message.ARENA_REMOVE.send(sender, arenaName);
 		} catch (IllegalArgumentException e) {

@@ -13,11 +13,15 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * A class to store and manage the settings of a paintball arena.
@@ -30,6 +34,9 @@ public class PbArena {
 	private final String name;
 	private final File schemFile;
 	private Location schemPos;
+	private Reservation reservation = Reservation.IDLE;
+
+	private enum Reservation { IDLE, ACTIVE, RESETTING, QUARANTINED }
 	private final Map<TeamType, List<Location>> teamSpawns;
 	
 	public PbArena(String name, File schemFile, Location schemPos, JavaPlugin plugin, PbArenaHandler arenaHandler) {
@@ -84,6 +91,7 @@ public class PbArena {
 	}
 	
 	public void addSpawn(TeamType teamType, Location spawnPos) {
+		assertIdle();
 		LocationUtil.cleanSpawn(spawnPos);
 		teamSpawns.computeIfAbsent(teamType, v -> new ArrayList<>());
 		teamSpawns.get(teamType).add(spawnPos);
@@ -98,14 +106,64 @@ public class PbArena {
 		}
 	}
 	
+	public boolean isIdle() {
+		return reservation == Reservation.IDLE;
+	}
+
+	public void assertIdle() {
+		if (!isIdle()) throw new IllegalArgumentException("Arena " + name + " is in use or needs a successful reset.");
+	}
+
+	public void reserve() {
+		assertIdle();
+		markDirty();
+		reservation = Reservation.ACTIVE;
+	}
+
+	public void resetSchemAfterRound() {
+		if (reservation == Reservation.ACTIVE) pasteAndRelease();
+	}
+
 	public void resetSchem() {
+		if (reservation == Reservation.ACTIVE || reservation == Reservation.RESETTING) {
+			throw new IllegalArgumentException("Arena " + name + " is in use.");
+		}
+		markDirty();
+		pasteAndRelease();
+	}
+
+	private Path dirtyMarker() {
+		return dirtyMarker(plugin, name);
+	}
+
+	private static Path dirtyMarker(JavaPlugin plugin, String name) {
+		String id = UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8)).toString();
+		return plugin.getDataFolder().toPath().resolve("backups/arenas").resolve(id + ".dirty");
+	}
+
+	private void markDirty() {
+		Path marker = dirtyMarker();
 		try {
-			SchemUtil.pasteSchem(schemFile, schemPos);
+			Files.createDirectories(marker.getParent());
+			if (Files.notExists(marker)) Files.createFile(marker);
 		} catch (IOException e) {
-			throw new IllegalArgumentException(StringUtil.format("Could not find the schematic of arena %s.", name));
+			reservation = Reservation.QUARANTINED;
+			throw new IllegalArgumentException("Could not record Paintball arena ownership for " + name, e);
 		}
 	}
-	
+
+	private void pasteAndRelease() {
+		reservation = Reservation.RESETTING;
+		try {
+			SchemUtil.pasteSchem(schemFile, schemPos);
+			Files.delete(dirtyMarker());
+			reservation = Reservation.IDLE;
+		} catch (IOException | RuntimeException e) {
+			reservation = Reservation.QUARANTINED;
+			throw new IllegalArgumentException("Could not reset arena " + name + ". Correct the cause and retry /pb arena reset " + name + ".", e);
+		}
+	}
+
 	public void moveTo(Location pos) {
 		removeSchem();
 		Location newSchemPos = LocationUtil.cleanSpawn(pos);
@@ -122,6 +180,7 @@ public class PbArena {
 	}
 	
 	public void removeSchem() {
+		assertIdle();
 		try {
 			SchemUtil.resetSchemFromBackup(name, schemPos, plugin);
 		} catch (IOException e) {
@@ -164,9 +223,13 @@ public class PbArena {
 			ConfigUtil.assertKeyExists(section, "schematic");
 			ConfigUtil.assertKeyExists(section, "position");
 			ConfigUtil.assertKeyExists(section, "spawns");
-			File schemFile = ConfigUtil.schemFileFromYml(section.getString("schematic"), schemFolder);
+			String schematic = section.getString("schematic");
+			boolean quarantined = !Files.notExists(dirtyMarker(plugin, name));
+			File schemFile = quarantined ? new File(schemFolder, schematic)
+					: ConfigUtil.schemFileFromYml(schematic, schemFolder);
 			Location schemPos = ConfigUtil.blockPosFromYmlString(section.getString("position"));
 			arena = new PbArena(name, schemFile, schemPos, plugin, arenaHandler);
+			if (quarantined) arena.reservation = Reservation.QUARANTINED;
 		} catch (IllegalArgumentException e) {
 			throw new IllegalArgumentException(String.format("Could not load arena %s: %s", name, e.getMessage()));
 		}
@@ -184,7 +247,7 @@ public class PbArena {
 			try {
 				for (String spawnString : spawnStrings) {
 					Location spawn = ConfigUtil.spawnFromYmlString(spawnString, arena.getSchemPos().getWorld());
-					arena.addSpawn(teamType, spawn);
+					arena.teamSpawns.get(teamType).add(LocationUtil.cleanSpawn(spawn));
 				}
 			} catch (IllegalArgumentException e) {
 				throw new IllegalArgumentException(String.format("Could not load arena %s team %s spawns: %s", arena, teamName, e.getMessage()));

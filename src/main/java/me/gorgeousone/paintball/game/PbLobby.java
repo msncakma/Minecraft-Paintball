@@ -19,18 +19,21 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitRunnable;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.logging.Level;
 
 /**
  * Class to manage players joined in a lobby and to run a game start countdown when enough players are in the lobby.
@@ -48,12 +51,19 @@ public class PbLobby {
 	private Location exitSpawn;
 	private final List<PbArena> arenas;
 	private final PbGame game;
+	private final Map<UUID, Membership> memberships = new HashMap<>();
+	private final Set<UUID> departing = new LinkedHashSet<>();
 	private final Set<UUID> spectators = new LinkedHashSet<>();
 	private final TeamQueue teamQueue;
 	private final MapVoting mapVoting;
 	private final PbCountdown countdown;
 	private Equipment equipment;
 	private GameBoard board;
+	private boolean closed;
+
+	private static final class Membership {
+		boolean prepared;
+	}
 
 	public PbLobby(
 			String name,
@@ -113,7 +123,7 @@ public class PbLobby {
 	}
 
 	public Location getExitSpawn() {
-		return exitSpawn != null ? exitSpawn : lobbyHandler.getExitSpawn();
+		return exitSpawn != null ? exitSpawn : joinSpawn.getWorld().getSpawnLocation();
 	}
 
 	public void setExitSpawn(Location pos) {
@@ -127,6 +137,10 @@ public class PbLobby {
 
 	public PbGame getGame() {
 		return game;
+	}
+
+	boolean ownsPlayer(UUID playerId) {
+		return memberships.containsKey(playerId) || departing.contains(playerId);
 	}
 
 	public boolean hasPlayer(UUID playerId) {
@@ -167,77 +181,131 @@ public class PbLobby {
 		if (currentLobby != null) {
 			throw new IllegalArgumentException(Message.LOBBY_ALREADY_JOINED.format(currentLobby.getName()));
 		}
-		Admission admission = admission(game.getState(), game.size(), spectators.size(), ConfigSettings.MAX_PLAYERS);
+		if (closed || lobbyHandler.isClosing()) {
+			throw new IllegalStateException("This Paintball lobby is closing.");
+		}
+		GameState state = game.getState();
+		long round = game.getRoundId();
+		Admission admission = admission(state, memberships.size(), 0, ConfigSettings.MAX_PLAYERS);
 		if (admission == Admission.FULL) {
 			throw new IllegalStateException(Message.LOBBY_FULL.format(name));
 		}
-		if (admission == Admission.SPECTATOR) {
-			Location spawn = getSpectatorSpawn();
-			ItemUtil.saveInventory(player, getExitSpawn(), plugin);
-			spectators.add(playerId);
-			Bukkit.getOnlinePlayers().forEach(this::hideSpectatorsFrom);
-			player.setGameMode(GameMode.SPECTATOR);
-			LocationUtil.tpMarked(player, spawn);
-			game.addSpectatorBoard(player);
-			player.sendMessage("Maç devam ediyor. İzleyicisin; maç bitince ana spawna döneceksin.");
-			return;
+		boolean spectating = admission == Admission.SPECTATOR;
+		if (spectating && !game.canSpectate()) {
+			throw new IllegalStateException("Wait until the Paintball arena is ready.");
 		}
-		LocationUtil.tpMarked(player, joinSpawn);
-		Message.LOBBY_YOU_JOIN.send(player, name);
-
-		//first teleport, then replace inventory, in case inventories are saved before world changes
-		new BukkitRunnable() {
-			@Override
-			public void run() {
-				if (!game.hasPlayer(playerId)) return;
-				ItemUtil.saveInventory(player, getExitSpawn(), plugin);
-				player.setGameMode(GameMode.ADVENTURE);
-				equipment.equip(player);
+		Location spawn = spectating ? getSpectatorSpawn() : joinSpawn;
+		World world = spawn.getWorld();
+		if (!player.getWorld().equals(world)) {
+			throw new IllegalStateException("Enter the Paintball world's lobby before joining.");
+		}
+		ItemUtil.saveInventory(player, getExitSpawn(), plugin);
+		Membership membership = new Membership();
+		memberships.put(playerId, membership);
+		try {
+			if (!LocationUtil.tpWithinWorld(player, spawn)) {
+				throw new IllegalStateException("Could not teleport you to Paintball.");
 			}
-		}.runTaskLater(plugin, 2);
-
-		board.addPlayer(player);
-		game.joinPlayer(playerId);
-		updateLobbyBoard();
-
-		if (game.size() >= ConfigSettings.MIN_PLAYERS && !countdown.isRunning()) {
-			countdown.start(ConfigSettings.COUNTDOWN_SECS);
+			checkAdmission(player, membership, state, round, world);
+			membership.prepared = true;
+			ItemUtil.preparePlayer(player, () -> checkAdmission(player, membership, state, round, world));
+			GameMode mode = spectating ? GameMode.SPECTATOR : GameMode.ADVENTURE;
+			player.setGameMode(mode);
+			checkAdmission(player, membership, state, round, world);
+			if (player.getGameMode() != mode) throw new IllegalStateException("Paintball game mode change was cancelled.");
+			if (spectating) {
+				player.setAllowFlight(true);
+				player.setFlying(true);
+				player.setCollidable(false);
+				spectators.add(playerId);
+				Bukkit.getOnlinePlayers().forEach(this::hideSpectatorsFrom);
+				game.addSpectatorBoard(player);
+				player.sendMessage("Maç devam ediyor. İzleyicisin.");
+			} else {
+				equipment.equip(player);
+				board.addPlayer(player);
+				game.joinPlayer(playerId);
+				updateLobbyBoard();
+				if (game.size() >= ConfigSettings.MIN_PLAYERS && !countdown.isRunning()) {
+					countdown.start(ConfigSettings.COUNTDOWN_SECS);
+				}
+				Message.LOBBY_YOU_JOIN.send(player, name);
+				if (arenas.isEmpty()) Message.LOBBY_ARENA_MISSING.send(player, name);
+			}
+			checkAdmission(player, membership, state, round, world);
+		} catch (RuntimeException e) {
+			if (hasMembership(playerId, membership)) detachPlayer(player, true, true);
+			throw e;
 		}
-		if (arenas.isEmpty()) {
-			Message.LOBBY_ARENA_MISSING.send(player, name);
+	}
+
+	private void checkAdmission(Player player, Membership membership, GameState state, long round, World world) {
+		if (!ownsPlayerState(player, membership, state, round) || !world.equals(player.getWorld())) {
+			throw new IllegalStateException("Paintball admission was interrupted.");
 		}
+	}
+
+	private boolean ownsPlayerState(Player player, Membership membership, GameState state, long round) {
+		return player.isOnline() && hasMembership(player.getUniqueId(), membership)
+				&& game.getRoundId() == round && game.getState() == state;
 	}
 
 	private void onQuit(SlotClickEvent slotClickEvent) {
-		removePlayer(slotClickEvent.getPlayer(), true, false);
+		removePlayer(slotClickEvent.getPlayer(), true);
 	}
 
-	public void removePlayer(Player player, boolean doTeleport, boolean isImmediate) {
-		UUID playerId = player.getUniqueId();
+	public void removePlayer(Player player, boolean doTeleport) {
+		detachPlayer(player, doTeleport, false);
+	}
 
-		if (spectators.remove(playerId)) {
-			game.removeSpectatorBoard(player);
-			// Restore before returning to the command caller; a quit can happen before the next tick.
-			try {
-				ItemUtil.loadPlayerBackup(player, plugin, doTeleport, true);
-			} finally {
-				Bukkit.getOnlinePlayers().forEach(viewer -> viewer.showPlayer(plugin, player));
+	private void detachPlayer(Player player, boolean doTeleport, boolean rollback) {
+		UUID id = player.getUniqueId();
+		Membership membership = memberships.remove(id);
+		if (membership == null) return;
+		departing.add(id);
+		boolean wasSpectator = spectators.remove(id);
+		boolean wasParticipant = game.hasPlayer(id);
+		try {
+			teamQueue.removePlayer(id);
+			mapVoting.removeVote(id);
+			if (wasSpectator) {
+				cleanMembership(id, () -> game.removeSpectatorBoard(player));
+				for (Player viewer : Bukkit.getOnlinePlayers()) {
+					cleanMembership(id, () -> viewer.showPlayer(plugin, player));
+				}
+			} else {
+				if (wasParticipant) cleanMembership(id, () -> game.removePlayer(id));
+				cleanMembership(id, () -> board.removePlayer(player));
+				if (game.size() < ConfigSettings.MIN_PLAYERS) cleanMembership(id, countdown::cancel);
+				cleanMembership(id, this::updateLobbyBoard);
 			}
-			Message.PLAYER_LEAVE.send(player, name);
-			return;
+			cleanMembership(id, () -> kitHandler.removePlayer(id));
+		} finally {
+			try {
+				boolean restored = rollback || (!wasParticipant && !wasSpectator)
+						? ItemUtil.rollbackPlayerBackup(player, plugin, membership.prepared)
+						: ItemUtil.loadPlayerBackup(player, plugin, doTeleport, membership.prepared);
+				if (restored && !rollback && (wasParticipant || wasSpectator)) Message.PLAYER_LEAVE.send(player, name);
+			} finally {
+				departing.remove(id);
+			}
 		}
-		if (!game.hasPlayer(playerId)) {
-			throw new IllegalArgumentException("Can't remove player with id: " + playerId + ". They are not in this game");
-		}
-		teamQueue.removePlayer(playerId);
-		game.removePlayer(playerId);
-		ItemUtil.loadPlayerBackup(player, plugin, doTeleport, isImmediate);
-		Message.PLAYER_LEAVE.send(player, name);
+	}
 
-		if (!game.isRunning()) {
-			board.removePlayer(player);
-			updateLobbyBoard();
+	private void cleanMembership(UUID id, Runnable cleanup) {
+		try {
+			cleanup.run();
+		} catch (RuntimeException e) {
+			plugin.getLogger().log(Level.SEVERE, "Could not clean Paintball membership " + id, e);
 		}
+	}
+
+	public boolean hasMembership(UUID playerId, Object membership) {
+		return membership != null && memberships.get(playerId) == membership;
+	}
+
+	public Object getMembership(UUID playerId) {
+		return memberships.get(playerId);
 	}
 
 	private void onSelectKit(SlotClickEvent event) {
@@ -308,6 +376,7 @@ public class PbLobby {
 	}
 
 	public void startGame(boolean randomTeams) {
+		if (closed) throw new IllegalStateException("This Paintball lobby is closing.");
 		if (arenas.isEmpty()) {
 			throw new IllegalStateException(Message.LOBBY_ARENA_MISSING.format(name, name));
 		}
@@ -317,45 +386,84 @@ public class PbLobby {
 		if (game.getState() != GameState.LOBBYING) {
 			throw new IllegalStateException(Message.LOBBY_RUNNING.format());
 		}
+		List<PbArena> available = arenas.stream().filter(PbArena::isIdle)
+				.filter(arena -> game.getTeams().stream().allMatch(team -> arena.getSpawns(team.getType()).stream()
+						.allMatch(spawn -> joinSpawn.getWorld().equals(spawn.getWorld()))))
+				.collect(Collectors.toList());
+		if (available.isEmpty()) throw new IllegalStateException("No linked Paintball arena is available in the lobby world.");
 		countdown.cancel();
-		PbArena arenaToPlay = mapVoting.pickArena(arenas);
+		PbArena arenaToPlay = mapVoting.pickArena(available);
 		arenaToPlay.assertIsPlayable();
-		game.allPlayers(board::removePlayer);
-		game.start(arenaToPlay, teamQueue, ConfigSettings.PLAYER_HEALTH_POINTS, randomTeams);
+		arenaToPlay.assertIdle();
+		try {
+			game.allPlayers(board::removePlayer);
+			game.start(arenaToPlay, teamQueue, ConfigSettings.PLAYER_HEALTH_POINTS, randomTeams);
+		} catch (RuntimeException e) {
+			if (!closed && !game.isRunning()) game.allPlayers(board::addPlayer);
+			throw e;
+		}
 	}
 
 	public void returnToLobby() {
-		for (UUID spectator : new LinkedHashSet<>(spectators)) {
+		if (closed) return;
+		for (UUID spectator : List.copyOf(spectators)) {
 			Player player = Bukkit.getPlayer(spectator);
-			if (player == null) continue;
-			removePlayer(player, true, true);
-			player.sendMessage("Maç bitti. Tekrar oynamak için /pb join " + name + " yaz.");
+			if (player != null) cleanMembership(spectator, () -> removePlayer(player, true));
+			else {
+				spectators.remove(spectator);
+				memberships.remove(spectator);
+			}
 		}
-		spectators.clear();
-		game.allPlayers(p -> {
-			LocationUtil.tpTick(p, joinSpawn, plugin);
-			p.getInventory().clear();
-			equipment.equip(p);
-			board.addPlayer(p);
-		});
-		if (game.size() >= ConfigSettings.MIN_PLAYERS) {
-			countdown.start(ConfigSettings.COUNTDOWN_SECS);
-		}
+		long round = game.getRoundId();
+		game.allPlayers(player -> cleanMembership(player.getUniqueId(), () -> returnPlayer(player, round)));
+		if (closed || round != game.getRoundId()) return;
+		if (game.size() >= ConfigSettings.MIN_PLAYERS) countdown.start(ConfigSettings.COUNTDOWN_SECS);
 		updateLobbyBoard();
 	}
 
-	public void reset(boolean isImmediate) {
-		for (UUID spectator : new LinkedHashSet<>(spectators)) {
-			Player player = Bukkit.getPlayer(spectator);
-			if (player != null) removePlayer(player, true, isImmediate);
+	private void returnPlayer(Player player, long round) {
+		UUID id = player.getUniqueId();
+		Membership membership = memberships.get(id);
+		if (!ownsPlayerState(player, membership, GameState.LOBBYING, round)) return;
+		Location spawn = joinSpawn;
+		try {
+			boolean teleported = LocationUtil.tpWithinWorld(player, spawn);
+			if (!ownsPlayerState(player, membership, GameState.LOBBYING, round)) return;
+			if (!teleported) {
+				removePlayer(player, true);
+				return;
+			}
+			ItemUtil.preparePlayer(player, () -> checkAdmission(player, membership, GameState.LOBBYING, round, spawn.getWorld()));
+			equipment.equip(player);
+			board.addPlayer(player);
+		} catch (RuntimeException e) {
+			if (ownsPlayerState(player, membership, GameState.LOBBYING, round)) removePlayer(player, true);
+			throw e;
 		}
-		spectators.clear();
-		game.allPlayers(p -> {
-			board.removePlayer(p);
-			ItemUtil.loadPlayerBackup(p, plugin, true, isImmediate);
-			Message.LOBBY_CLOSE.send(p, name);
-		});
-		game.reset();
+	}
+
+	public void reset() {
+		closed = true;
+		try {
+			countdown.cancel();
+		} finally {
+			try {
+				game.stopRound();
+			} finally {
+				for (UUID id : List.copyOf(memberships.keySet())) {
+					Player player = Bukkit.getPlayer(id);
+					if (player == null) continue;
+					try {
+						removePlayer(player, true);
+					} catch (RuntimeException e) {
+						plugin.getLogger().log(Level.SEVERE, "Could not close Paintball membership " + id, e);
+					}
+				}
+				memberships.clear();
+				spectators.clear();
+				game.reset();
+			}
+		}
 	}
 
 	private void createGameBoard() {

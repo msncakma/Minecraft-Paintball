@@ -44,6 +44,7 @@ public class ArenaMoveCommand extends ArgCommand {
 			arena.moveTo(player.getLocation());
 		} catch (IllegalArgumentException e) {
 			sender.sendMessage(e.getMessage());
+			return;
 		}
 		Message.ARENA_MOVE.send(sender, arenaName, LocationUtil.humanBlockPos(arena.getSchemPos()));
 	}

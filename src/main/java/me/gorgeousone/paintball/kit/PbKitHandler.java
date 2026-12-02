@@ -66,10 +66,15 @@ public class PbKitHandler {
 		if (!playerKits.containsKey(playerId)) {
 			return;
 		}
-		getKit(playerKits.get(playerId)).removePlayer(playerId);
+		clearKitState(playerId);
 		playerKits.remove(playerId);
 	}
 	
+	public void clearKitState(UUID playerId) {
+		KitType kit = playerKits.get(playerId);
+		if (kit != null) getKit(kit).removePlayer(playerId);
+	}
+
 	public static ItemStack getWaterBombs() {
 		return WATER_BOMBS.clone();
 	}

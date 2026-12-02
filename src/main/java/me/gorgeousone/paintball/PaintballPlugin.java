@@ -83,7 +83,7 @@ public final class PaintballPlugin extends JavaPlugin {
 	
 	@Override
 	public void onDisable() {
-		lobbyHandler.closeLobbies();
+		if (lobbyHandler != null) lobbyHandler.closeLobbies();
 	}
 	
 	public void reload() {
@@ -185,7 +185,7 @@ public final class PaintballPlugin extends JavaPlugin {
 	private void loadLeftoverPlayerBackups() {
 		//I hope no one runs this on a 1000+ player server
 		for (Player player : Bukkit.getOnlinePlayers()) {
-			ItemUtil.loadPlayerBackup(player, this, true, false);
+			ItemUtil.loadPlayerBackup(player, this, true);
 		}
 	}
 

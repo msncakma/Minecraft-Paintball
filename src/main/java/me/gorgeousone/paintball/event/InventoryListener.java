@@ -77,7 +77,7 @@ public class InventoryListener implements Listener {
 			return;
 		}
 		event.setCancelled(true);
-		if (lobby.getGame().isRunning() || lobby.isSpectating(playerId)) return;
+		if (!lobby.hasPlayer(playerId) || lobby.getGame().isRunning() || lobby.isSpectating(playerId)) return;
 		String title = event.getView().getTitle();
 		Inventory inv = event.getInventory();
 		int clickedSlot = event.getSlot();

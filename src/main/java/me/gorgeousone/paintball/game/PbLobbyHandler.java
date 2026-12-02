@@ -7,18 +7,22 @@ import me.gorgeousone.paintball.arena.PbArenaHandler;
 import me.gorgeousone.paintball.kit.PbKitHandler;
 import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.util.ConfigUtil;
+import me.gorgeousone.paintball.util.ItemUtil;
 import me.gorgeousone.paintball.util.StringUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -31,6 +35,7 @@ public class PbLobbyHandler {
 	private final PbKitHandler kitHandler;
 	private final CommandTrigger commandTrigger;
 	private final Map<String, PbLobby> lobbies;
+	private boolean closing;
 	
 	public PbLobbyHandler(JavaPlugin plugin, PbKitHandler kitHandler, CommandTrigger commandTrigger) {
 		this.plugin = plugin;
@@ -69,7 +74,7 @@ public class PbLobbyHandler {
 		if (!lobbies.containsKey(name)) {
 			return;
 		}
-		lobby.reset(false);
+		lobby.reset();
 		lobbies.remove(name);
 		
 		ConfigurationSection lobbiesSection = backupConfig.getConfigurationSection("lobbies");
@@ -83,7 +88,7 @@ public class PbLobbyHandler {
 	
 	public PbLobby getLobby(UUID playerId) {
 		for (PbLobby lobby : lobbies.values()) {
-			if (lobby.hasPlayer(playerId)) {
+			if (lobby.ownsPlayer(playerId)) {
 				return lobby;
 			}
 		}
@@ -92,7 +97,7 @@ public class PbLobbyHandler {
 	
 	public PbGame getGame(UUID playerId) {
 		PbLobby lobby = getLobby(playerId);
-		return lobby == null || lobby.isSpectating(playerId) ? null : lobby.getGame();
+		return lobby == null || !lobby.getGame().hasPlayer(playerId) ? null : lobby.getGame();
 	}
 	
 	public Collection<PbLobby> getLobbies() {
@@ -138,11 +143,6 @@ public class PbLobbyHandler {
 		}
 	}
 	
-	public Location getExitSpawn() {
-		//TODO idk get config spawn pos
-		return lobbies.values().iterator().next().getJoinSpawn().getWorld().getSpawnLocation();
-	}
-	
 	public void saveLobby(PbLobby lobby) {
 		if (!backupConfig.contains("lobbies")) {
 			backupConfig.createSection("lobbies");
@@ -169,7 +169,26 @@ public class PbLobbyHandler {
 		logger.info(String.format("Loaded %d lobbies", lobbies.size()));
 	}
 	
+	public boolean isClosing() {
+		return closing;
+	}
+
+	public boolean recoverPlayer(Player player, boolean inPlace) {
+		if (!ItemUtil.hasPlayerBackup(player, plugin)) return false;
+		boolean restored = inPlace ? ItemUtil.restorePlayerInPlace(player, plugin)
+				: ItemUtil.loadPlayerBackup(player, plugin, true);
+		if (restored) player.sendMessage("Your Paintball backup was restored.");
+		return true;
+	}
+
 	public void closeLobbies() {
-		lobbies.values().forEach(l -> l.reset(true));
+		closing = true;
+		for (PbLobby lobby : List.copyOf(lobbies.values())) {
+			try {
+				lobby.reset();
+			} catch (RuntimeException e) {
+				plugin.getLogger().log(Level.SEVERE, "Could not close Paintball lobby " + lobby.getName(), e);
+			}
+		}
 	}
 }

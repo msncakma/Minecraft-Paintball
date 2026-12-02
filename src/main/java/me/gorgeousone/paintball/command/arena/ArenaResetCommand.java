@@ -38,8 +38,12 @@ public class ArenaResetCommand extends ArgCommand {
 			return;
 		}
 		PbArena arena = arenaHandler.getArena(arenaName);
-		arena.resetSchem();
-		Message.ARENA_RESET.send(sender, arenaName);
+		try {
+			arena.resetSchem();
+			Message.ARENA_RESET.send(sender, arenaName);
+		} catch (IllegalArgumentException e) {
+			sender.sendMessage(e.getMessage());
+		}
 	}
 	
 	@Override

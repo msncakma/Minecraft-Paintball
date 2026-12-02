@@ -1,0 +1,34 @@
+# Paintball uygulama kontrol listesi
+
+## Stage 1 inceleme düzeltmeleri
+
+- [x] Envanter sahipliğini tek dünya ile sınırla. Oyuncu katılmadan önce lobi dünyasına normal sunucu akışıyla gelir. Lobi ve takım doğma noktaları aynı dünyada olmalıdır. Üyelik varken dünyalar arası Bukkit teleport ve portal olayları iptal edilir. Plugin başka bir envanter deposuna yazmaz.
+- [x] Bekleyen üyeliği UUID üzerinden çıkış ve kapanışa görünür yap. Teleport, iksir etkisi ve oyun modu çağrılarından sonra üyelik ve turu doğrula. Yarım kalan katılımda kadro, pano, kit, oy ve snapshot sahipliğini temizle.
+- [x] Teleport iptalinde snapshot'ı sakla. `/pb leave` tekrar dener. `/pb leave --here` yalnız snapshot dünyasında ve kadro dışındayken konumu değiştirmeden kurtarır. Kurtarma mevcut envanterin üzerine yazar. Dünya kaydı olmayan eski yedekler eski çıkış yolunu kullanır.
+- [x] Doğal ve stand üzerinden atılan su bombalarını splash aşamasında tüket. Sunucu atışı iptal ederse veya çağrı önceki tura aitse stand atışı eşya harcamaz. Başlangıç teleportu içinden ayrılan oyuncuyu tekrar donatma.
+- [x] Tur görevlerini, projectile'ları, takımları ve panoyu ayrı ayrı temizle. Başarısız paste arenayı kalıcı işaretle kapalı tutar. Yetkili `/pb arena reset <arena>` ile paste işlemini tekrar dener.
+
+Bu akışlar Bukkit çağrı sırasını modelleyen test doubles ile sınanır. Gerçek envanter eklentisi profil yükleme/kaydetme sırası, Bukkit iptalini geçersiz kılan veya sunucu iç API'leriyle dünya değiştiren eklentiler, gerçek istemci görünürlüğü ve WorldEdit paste davranışı bu testlerin kapsamı dışındadır. Bukkit oyuncu verisinin kaydı, yedek silme ve WorldEdit dünya kaydı ayrı işlemlerdir. Ani süreç/disk kesintisi için atomik işlem garantisi yoktur.
+
+## Oyun modları ve oturumlar
+
+- [ ] Eleme, TDM ve FFA kurallarını ortak tur motoruna taşı. Elemede dost ateşi engelini ve su bombasıyla canlandırmayı koru. TDM/FFA'da ölüm başına tek skor, süre/skor sınırı ve güvenli yeniden doğuş uygula.
+- [ ] Takımlı modlara 1v1, 2v2, 3v3 ve NvN tam kadro profilleri, FFA'ya ayrı kapasite ve tarafsız doğma noktaları ekle. Başlatmadan önce kadro ve doğma noktalarını doğrula. Varsayılan eleme profilinin esnek başlangıcını koru.
+- [ ] Oturum üyeliğini tur kadrosundan ayır. Geç gelenleri sonraki tur için sıraya al. Birden çok tur, arena rotasyonu, dengeli takım politikaları, duraklatma ve kontrollü bitiş ekle. Tur galibiyetlerini oturum sonucundan ayır ve eşit K/D'ye ortak sıra ver.
+
+## Menü ve sunum
+
+- [ ] Yetki ve güncel durum kontrolü yapan sandık tipi yönetim menüsü ekle. Ayar profili, mod, kadro, süre, skor, kit, arena ve oturum işlemlerini kapsa. Yönetim ve oyuncu menülerini `InventoryHolder` ile tanı ve sayı tuşu, sürükleme, shift-click yollarını test et.
+- [ ] Türkçe oyuncu menüsü ve yardım, katılım, kit, oylama, istatistik ve izleyici durumunu ortak metinlerden sun.
+- [ ] TAB ile liste adı/takım sahipliğini, PAPI ile sidebar verisini ve msnChat ile tek sohbet biçimlendirme sahibini doğrula. İzleyiciyi aktif oyunculara gizle. Parlamayı canlı takım arkadaşlarının bakış açısıyla sınırla ve FFA'da kapat.
+
+## Kalıcılık ve geçiş
+
+- [ ] Sürümlü MariaDB şeması ve raporlama görünümleri ekle. Oyuncu UUID, oturum, tur, katılım, olay ve sonuçlara sabit benzersiz anahtarlar ver. Sınırlı yazma kuyruğunu, yerel yazım günlüğünü ve yeniden oynatmayı kesinti altında test et.
+- [ ] Mevcut istatistik YAML dosyalarını yedekleyip doğrula. UUID ve içerik kimliğiyle tekrarlı içe alımı önle, çelişen kopyaları raporla ve tarihsel toplamları kaynağın ayrıntı düzeyinde sakla. Komut ve PAPI'yi aynı istatistik görünümüne bağla.
+
+## İzole sunucu ve istemci doğrulaması
+
+- [ ] İzole sunucuda envanter eklentisiyle iki dünyaya farklı eşya, zırh ve offhand koy. Önce normal dünya geçişiyle lobiye gel, katıl, oyun içinde portal ve dış teleport iptalini, ayrıldıktan sonra iki dünya envanterini karşılaştır. İlk iki tick içinde çıkış/yeniden giriş, iptal edilen dönüş ve yerinde kurtarma, tur ortası kopma ve sonuç sayacındaki kapanışta XP, efekt, uçuş ve çarpışmayı doğrula.
+- [ ] İki istemciyle normal ve rastgele eleme başlangıcı, son eleme ve canlandırma, geç izleyici görünürlüğü, önceki turun mermisi/su bombası, canlandırma standı, pano iadesini doğrula. Geçersiz schematic ile karantinayı ve dosya onarıldıktan sonra yönetici resetini gerçek WorldEdit üzerinden sına.
+- [ ] TAB/msnChat ve gelecekteki menü, mod, oturum ve MariaDB özelliklerini izole ortamda doğrula.

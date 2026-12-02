@@ -66,12 +66,22 @@ public abstract class AbstractKit {
 		}
 		Vector facing = player.getLocation().getDirection();
 		
+		long round = team.getRoundId();
+		boolean launched = false;
 		for (int i = 0; i < bulletCount; ++i) {
 			Projectile bullet = player.launchProjectile(team.getType().projectileType);
+			if (!player.isOnline() || !team.ownsRoundPlayer(playerId, round)) {
+				if (bullet.isValid()) bullet.remove();
+				return false;
+			}
+			if (!bullet.isValid() || bullet.isDead()) continue;
 			bullet.setShooter(player);
 			bullet.setVelocity(createVelocity(facing, bulletSpeed, bulletSpread));
 			bullet.setCustomName("" + bulletDmg);
+			team.trackProjectile(bullet);
+			launched = true;
 		}
+		if (!launched) return false;
 		playGunshotSound(player, gamePlayers, gunshotPitchLow, gunshotPitchHigh);
 		
 		if (fireRate > 0) {

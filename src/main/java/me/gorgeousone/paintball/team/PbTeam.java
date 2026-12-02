@@ -2,6 +2,7 @@ package me.gorgeousone.paintball.team;
 
 import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.game.PbGame;
+import me.gorgeousone.paintball.game.GameState;
 import me.gorgeousone.paintball.kit.KitType;
 import me.gorgeousone.paintball.kit.PbKitHandler;
 import me.gorgeousone.paintball.util.LocationUtil;
@@ -11,6 +12,8 @@ import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Projectile;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
@@ -66,18 +69,33 @@ public class PbTeam {
 	
 	public void startGame(List<Location> spawns, int maxHealthPoints) {
 		this.maxHealthPoints = maxHealthPoints;
+		long round = game.getRoundId();
 		int i = 0;
-		
-		for (UUID playerId : players) {
+		for (UUID playerId : getPlayers()) {
+			if (!ownsRoundPlayer(playerId, round)) continue;
 			Player player = Bukkit.getPlayer(playerId);
-			LocationUtil.tpTick(player, spawns.get(i % spawns.size()), plugin);
+			if (player == null) throw new IllegalStateException("Paintball player went offline.");
+			boolean teleported = LocationUtil.tpWithinWorld(player, spawns.get(i++ % spawns.size()));
+			if (!ownsRoundPlayer(playerId, round) || !player.isOnline()) continue;
+			if (!teleported) throw new IllegalStateException("Could not teleport a player to the Paintball arena.");
 			alivePlayers.add(playerId);
 			healPlayer(player);
-			equipPlayer(player);
-			++i;
+			equipPlayer(player, round);
 		}
 	}
-	
+
+	public boolean ownsRoundPlayer(UUID id, long round) {
+		return game.getRoundId() == round && game.hasPlayer(id) && players.contains(id);
+	}
+
+	public long getRoundId() {
+		return game.getRoundId();
+	}
+
+	public void trackProjectile(Projectile projectile) {
+		game.trackProjectile(projectile);
+	}
+
 	public TeamType getType() {
 		return teamType;
 	}
@@ -113,8 +131,7 @@ public class PbTeam {
 			throw new IllegalArgumentException("Can't remove player with id: " + playerId + ". They are not in this team.");
 		}
 		Player player = Bukkit.getPlayer(playerId);
-		player.removePotionEffect(PotionEffectType.SPEED);
-		setSpectator(player, false);
+		if (player != null) clean("departing player " + playerId, () -> clearRoundState(player));
 		
 		players.remove(playerId);
 		alivePlayers.remove(playerId);
@@ -123,8 +140,8 @@ public class PbTeam {
 		UUID skellyId = getReviveSkellyId(playerId);
 		
 		if (skellyId != null) {
-			Bukkit.getEntity(skellyId).remove();
 			reviveSkellies.remove(skellyId);
+			clean("revive stand", () -> removeEntity(skellyId));
 		}
 		if (alivePlayers.isEmpty()) {
 			game.onTeamKill(this);
@@ -132,22 +149,48 @@ public class PbTeam {
 	}
 	
 	public void reset() {
-		for (UUID playerId : players) {
-			Player player = Bukkit.getPlayer(playerId);
-			setSpectator(player, false);
-			healPlayer(player);
-			player.getInventory().setArmorContents(null);
-			//TODO find way to let Kits reset their effects
-			player.removePotionEffect(PotionEffectType.SPEED);
-		}
+		Set<UUID> formerPlayers = getPlayers();
+		Set<UUID> stands = new HashSet<>(reviveSkellies.keySet());
 		players.clear();
 		playerHealth.clear();
 		alivePlayers.clear();
 		uncoloredArmorSlots.clear();
-		reviveSkellies.keySet().forEach(id -> Bukkit.getEntity(id).remove());
 		reviveSkellies.clear();
+
+		for (UUID id : formerPlayers) {
+			clean("kit state", () -> kitHandler.clearKitState(id));
+			clean("player round state", () -> {
+				Player player = Bukkit.getPlayer(id);
+				if (player == null || !game.hasPlayer(id)) return;
+				clean("player visibility", () -> setSpectator(player, false));
+				clean("player speed", () -> player.removePotionEffect(PotionEffectType.SPEED));
+				if (game.hasPlayer(id)) clean("player blindness", () -> player.removePotionEffect(PotionEffectType.BLINDNESS));
+				if (game.hasPlayer(id)) clean("player armor", () -> player.getInventory().setArmorContents(null));
+				if (game.hasPlayer(id)) clean("player experience", () -> player.setExp(0));
+			});
+		}
+		for (UUID id : stands) clean("revive stand", () -> removeEntity(id));
 	}
-	
+
+	private void clean(String component, Runnable cleanup) {
+		try {
+			cleanup.run();
+		} catch (RuntimeException e) {
+			plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not clean Paintball " + component, e);
+		}
+	}
+
+	private void clearRoundState(Player player) {
+		setSpectator(player, false);
+		player.removePotionEffect(PotionEffectType.SPEED);
+		player.removePotionEffect(PotionEffectType.BLINDNESS);
+	}
+
+	private static void removeEntity(UUID id) {
+		Entity entity = Bukkit.getEntity(id);
+		if (entity != null) entity.remove();
+	}
+
 	public void paintBlock(Block shotBlock) {
 		TeamUtil.paintBlot(shotBlock, teamType, 5, 1);
 	}
@@ -180,13 +223,21 @@ public class PbTeam {
 	
 	public void knockoutPlayer(Player player) {
 		UUID playerId = player.getUniqueId();
-		alivePlayers.remove(player.getUniqueId());
-		
+		long round = game.getRoundId();
+		alivePlayers.remove(playerId);
+
+		LocationUtil.tpWithinWorld(player, player.getLocation().add(0, 1, 0));
+		if (!player.isOnline() || !ownsRoundPlayer(playerId, round)) return;
 		setSpectator(player, true);
 		healPlayer(player);
 		player.addPotionEffect(TeamUtil.KNOCKOUT_BLINDNESS);
+		if (!player.isOnline() || !ownsRoundPlayer(playerId, round)) return;
 		
 		ArmorStand skelly = TeamUtil.createSkelly(TeamUtil.DEATH_ARMOR_SET, player, teamType, kitHandler.getKitType(playerId));
+		if (!ownsRoundPlayer(playerId, round)) {
+			skelly.remove();
+			return;
+		}
 		reviveSkellies.put(skelly.getUniqueId(), playerId);
 		game.updateAliveScores();
 		
@@ -218,7 +269,6 @@ public class PbTeam {
 		player.setFlying(isSpectator);
 		
 		if (isSpectator) {
-			LocationUtil.tpMarked(player, player.getLocation().add(0, 1, 0));
 			game.hidePlayer(player);
 		} else {
 			game.showPlayer(player);
@@ -231,7 +281,7 @@ public class PbTeam {
 	
 	public UUID getReviveSkellyId(UUID playerId) {
 		for (UUID skellyId : reviveSkellies.keySet()) {
-			if (reviveSkellies.get(skellyId) == playerId) {
+			if (playerId.equals(reviveSkellies.get(skellyId))) {
 				return skellyId;
 			}
 		}
@@ -247,8 +297,10 @@ public class PbTeam {
 		UUID playerId = reviveSkellies.get(skellyId);
 		Player player = Bukkit.getPlayer(playerId);
 		
+		long round = game.getRoundId();
+		if (player == null || !LocationUtil.tpWithinWorld(player, skelly.getLocation())
+				|| !player.isOnline() || !ownsRoundPlayer(playerId, round) || game.getState() != GameState.RUNNING) return;
 		setSpectator(player, false);
-		LocationUtil.tpMarked(player, skelly.getLocation());
 		skelly.remove();
 		
 		reviveSkellies.remove(skellyId);
@@ -260,7 +312,7 @@ public class PbTeam {
 	public void healPlayer(Player player) {
 		player.setFoodLevel(20);
 		player.setMaxHealth(2 * maxHealthPoints);
-		player.setHealth(2 * maxHealthPoints);
+		player.setHealth(Math.min(2 * maxHealthPoints, player.getMaxHealth()));
 		player.getInventory().setArmorContents(teamArmorSet);
 		
 		UUID playerId = player.getUniqueId();
@@ -268,11 +320,12 @@ public class PbTeam {
 		uncoloredArmorSlots.put(playerId, new ArrayList<>(Arrays.asList(0, 1, 2, 3)));
 	}
 	
-	private void equipPlayer(Player player) {
+	private void equipPlayer(Player player, long round) {
 		PlayerInventory inv = player.getInventory();
 		inv.clear();
 		KitType kitType = kitHandler.getKitType(player.getUniqueId());
 		PbKitHandler.getKit(kitType).prepPlayer(player);
+		if (!player.isOnline() || !ownsRoundPlayer(player.getUniqueId(), round)) return;
 		
 		inv.setItem(0, kitType.getGun());
 		inv.setItem(1, PbKitHandler.getWaterBombs());

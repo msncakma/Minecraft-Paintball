@@ -11,6 +11,7 @@ import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.UUID;
 
@@ -57,15 +58,29 @@ public class GameBoard {
 		if (previous == null) {
 			return;
 		}
-		Team team = board.getEntryTeam(player.getName());
-		if (team != null) {
-			team.removeEntry(player.getName());
-		}
-		if (player.getScoreboard() == board) {
-			player.setScoreboard(previous);
+		try {
+			Team team = board.getEntryTeam(player.getName());
+			if (team != null) team.removeEntry(player.getName());
+		} finally {
+			if (player.getScoreboard() == board) player.setScoreboard(previous);
 		}
 	}
-	
+
+	public void clearPlayers() {
+		RuntimeException failure = null;
+		for (UUID id : new HashSet<>(previousBoards.keySet())) {
+			try {
+				Player player = Bukkit.getPlayer(id);
+				if (player != null) removePlayer(player);
+			} catch (RuntimeException e) {
+				if (failure == null) failure = new IllegalStateException("Could not restore all Paintball scoreboards.");
+				failure.addSuppressed(e);
+			}
+		}
+		previousBoards.clear();
+		if (failure != null) throw failure;
+	}
+
 	public Team createTeam(String name, ChatColor chatColor) {
 		Team team = board.registerNewTeam(name);
 		// Vanilla TAB falls back to team formatting. Leave explicit list names to their owner.

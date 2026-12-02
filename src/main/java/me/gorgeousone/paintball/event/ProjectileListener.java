@@ -13,9 +13,11 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.ThrownPotion;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -40,20 +42,19 @@ public class ProjectileListener implements Listener {
 	public void onProjectileHit(ProjectileHitEvent event) {
 		Projectile projectile = event.getEntity();
 		
-		if (!(projectile.getShooter() instanceof Player)) {
+		if (projectile instanceof ThrownPotion || !(projectile.getShooter() instanceof Player)) {
 			return;
 		}
 		Player shooter = (Player) projectile.getShooter();
 		UUID playerId = shooter.getUniqueId();
 		PbGame game = lobbyHandler.getGame(playerId);
-		int bulletDmg = getBulletDmg(projectile);
-		
-		if (game == null || bulletDmg == 0) {
+		if (game == null || !game.consumeProjectile(projectile)) {
 			return;
 		}
 		//remove ender pearls to prevent teleport
 		//in 1.21.ish cancelling ender pearl tp still resets movement velocity
-		event.getEntity().remove();
+		projectile.remove();
+		int bulletDmg = getBulletDmg(projectile);
 		if (game.getState() != GameState.RUNNING || game.getTeam(playerId) == null) return;
 		
 		if (event.getHitBlock() != null) {
@@ -70,7 +71,19 @@ public class ProjectileListener implements Listener {
 		}
 	}
 	
-	@EventHandler
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onPotionLaunch(ProjectileLaunchEvent event) {
+		if (event.isCancelled() || !(event.getEntity() instanceof ThrownPotion)) return;
+		ThrownPotion potion = (ThrownPotion) event.getEntity();
+		if (!(potion.getShooter() instanceof Player) || !PbKitHandler.getWaterBombs().isSimilar(potion.getItem())) return;
+		Player shooter = (Player) potion.getShooter();
+		PbGame game = lobbyHandler.getGame(shooter.getUniqueId());
+		if (game != null && game.getState() == GameState.RUNNING && game.getTeam(shooter.getUniqueId()) != null) {
+			game.trackProjectile(potion);
+		}
+	}
+
+	@EventHandler(ignoreCancelled = true)
 	public void onPotionSplash(PotionSplashEvent event) {
 		ThrownPotion potion = event.getPotion();
 		
@@ -80,11 +93,11 @@ public class ProjectileListener implements Listener {
 		Player player = (Player) potion.getShooter();
 		PbGame game = lobbyHandler.getGame(player.getUniqueId());
 		
-		if (game == null || !PbKitHandler.getWaterBombs().isSimilar(potion.getItem())) {
-			return;
-		}
+		if (event.isCancelled() || game == null || !game.consumeProjectile(potion)) return;
+		long round = game.getRoundId();
 		for (Entity entity : getEffectedEntities(potion)) {
-			//		for (Entity entity : event.getAffectedEntities()) {
+			if (game.getRoundId() != round || game.getState() != GameState.RUNNING
+					|| lobbyHandler.getGame(player.getUniqueId()) != game || game.getTeam(player.getUniqueId()) == null) return;
 			if (entity instanceof Player) {
 				game.healPlayer((Player) entity, player);
 			} else if (entity instanceof ArmorStand) {
@@ -106,45 +119,45 @@ public class ProjectileListener implements Listener {
 		}
 	}
 	
-	@EventHandler()
-	public void onPlayerTeleport(PlayerTeleportEvent event) {
-		Player player = event.getPlayer();
-
-		switch (event.getCause()) {
-			case ENDER_PEARL:
-				if (lobbyHandler.getLobby(player.getUniqueId()) != null) {
-					event.setCancelled(true);
-				}
-				break;
-			case PLUGIN:
-				if (player.hasMetadata(LocationUtil.TELEPORT_MARKER)) {
-					player.removeMetadata(LocationUtil.TELEPORT_MARKER, plugin);
-					break;
-				}
-				PbLobby lobby = lobbyHandler.getLobby(player.getUniqueId());
-				Location from = event.getFrom();
-				Location to = event.getTo();
-
-				if (lobby != null && (from.getWorld() != to.getWorld() || from.distanceSquared(to) > 100)) {
-					//remove player from game synchronously, Paper teleports can be async
-					new BukkitRunnable() {
-						@Override
-						public void run() {
-							lobby.removePlayer(player, false, false);
-						}
-					}.runTask(plugin);
-				}
-				break;
+	@EventHandler(ignoreCancelled = true)
+	public void onPearlTeleport(PlayerTeleportEvent event) {
+		if (event.getCause() == PlayerTeleportEvent.TeleportCause.ENDER_PEARL
+				&& lobbyHandler.getLobby(event.getPlayer().getUniqueId()) != null) {
+			event.setCancelled(true);
 		}
 	}
-	
+
+	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+	public void onExternalTeleport(PlayerTeleportEvent event) {
+		Player player = event.getPlayer();
+		if (player.hasMetadata(LocationUtil.TELEPORT_MARKER)) return;
+		UUID id = player.getUniqueId();
+		PbLobby lobby = lobbyHandler.getLobby(id);
+		Location from = event.getFrom();
+		Location to = event.getTo();
+		if (lobby == null || to == null) return;
+		boolean changesWorld = !from.getWorld().equals(to.getWorld());
+		if (!changesWorld && (event.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN
+				|| from.distanceSquared(to) <= 100)) return;
+
+		Object membership = lobby.getMembership(id);
+		new BukkitRunnable() {
+			@Override
+			public void run() {
+				if (player.isOnline() && !event.isCancelled() && lobby.hasMembership(id, membership)) {
+					lobby.removePlayer(player, false);
+				}
+			}
+		}.runTask(plugin);
+	}
+
 	/**
 	 * Custom method to get all entities effected by a thrown potion.
 	 * Because there were some issues with armorstands not being included in the event.getAffectedEntities() method(?)
 	 */
 	private Collection<Entity> getEffectedEntities(ThrownPotion potion) {
 		Location pos = potion.getLocation();
-		Collection<Entity> entities = pos.getWorld().getNearbyEntities(pos, 4, 2, 4);
+		Collection<Entity> entities = new java.util.ArrayList<>(pos.getWorld().getNearbyEntities(pos, 4, 2, 4));
 		entities.remove(potion);
 		return entities;
 	}

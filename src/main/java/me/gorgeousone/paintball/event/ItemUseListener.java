@@ -33,7 +33,7 @@ public class ItemUseListener implements Listener {
 		if (lobby == null) {
 			return;
 		}
-		if (lobby.isSpectating(playerId)) {
+		if (!lobby.hasPlayer(playerId) || lobby.isSpectating(playerId)) {
 			event.setCancelled(true);
 			return;
 		}

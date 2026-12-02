@@ -38,11 +38,16 @@ public class MapVoting {
 		}
 	}
 	
+	public void removeVote(UUID playerId) {
+		votes.remove(playerId);
+	}
+
 	public PbArena getVote(UUID playerId) {
 		return votes.getOrDefault(playerId, null);
 	}
 	
 	public PbArena pickArena(List<PbArena> arenas) {
+		votes.values().removeIf(arena -> !arenas.contains(arena));
 		if (votes.isEmpty()) {
 			return arenas.get(rng.nextInt(arenas.size()));
 		}

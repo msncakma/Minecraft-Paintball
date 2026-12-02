@@ -3,7 +3,11 @@ package me.gorgeousone.paintball.event;
 import me.gorgeousone.paintball.equipment.Equipment;
 import me.gorgeousone.paintball.equipment.IngameEquipment;
 import me.gorgeousone.paintball.equipment.SlotClickEvent;
+import me.gorgeousone.paintball.game.GameState;
+import me.gorgeousone.paintball.game.PbGame;
 import me.gorgeousone.paintball.game.PbLobby;
+import me.gorgeousone.paintball.kit.PbKitHandler;
+import org.bukkit.inventory.EquipmentSlot;
 import me.gorgeousone.paintball.game.PbLobbyHandler;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Player;
@@ -36,9 +40,9 @@ public class SkellyInteractListener implements Listener {
 		if (lobby != null && lobby.isSpectating(id)) event.setCancelled(true);
 	}
 
-	@EventHandler
+	@EventHandler(ignoreCancelled = true)
 	public void onEntityInteract(PlayerInteractAtEntityEvent event) {
-		if (!(event.getRightClicked() instanceof ArmorStand)) {
+		if (event.isCancelled() || event.getHand() != EquipmentSlot.HAND || !(event.getRightClicked() instanceof ArmorStand)) {
 			return;
 		}
 		Player player = event.getPlayer();
@@ -49,7 +53,8 @@ public class SkellyInteractListener implements Listener {
 			return;
 		}
 		event.setCancelled(true);
-		if (lobby.isSpectating(playerId)) return;
+		PbGame game = lobbyHandler.getGame(playerId);
+		if (game == null || game.getState() != GameState.RUNNING) return;
 		Equipment equip = lobby.getEquip();
 		
 		if (equip == null) {
@@ -62,21 +67,30 @@ public class SkellyInteractListener implements Listener {
 		if (slot != IngameEquipment.WATER_BOMB_SLOT) {
 			return;
 		}
-		SlotClickEvent clickEvent = equip.onClickSlot(player, slot, event.getPlayer().getItemInUse());
-		
-		if (clickEvent != null && !clickEvent.isCancelled()) {
-			throwPotion(inv, slot);
-		}
-	}
-	
-	private void throwPotion(PlayerInventory inv, int slot) {
 		ItemStack heldItem = inv.getItem(slot);
+		if (heldItem == null || !PbKitHandler.getWaterBombs().isSimilar(heldItem)) return;
+		SlotClickEvent clickEvent = equip.onClickSlot(player, slot, heldItem);
+		if (clickEvent == null || clickEvent.isCancelled()) return;
 
-		if (heldItem == null) {
+		Object membership = lobby.getMembership(playerId);
+		long round = game.getRoundId();
+		ThrownPotion waterBomb = player.launchProjectile(ThrownPotion.class);
+		// Bukkit fires ProjectileLaunchEvent before returning the newly spawned entity.
+		if (!waterBomb.isValid() || waterBomb.isDead()) return;
+		if (!player.isOnline() || !lobby.hasMembership(playerId, membership)
+				|| game.getRoundId() != round || game.getState() != GameState.RUNNING
+				|| !heldItem.equals(inv.getItem(slot))) {
+			waterBomb.remove();
 			return;
 		}
-		ThrownPotion waterBomb = inv.getHolder().launchProjectile(ThrownPotion.class);
 		waterBomb.setItem(heldItem);
-		heldItem.setAmount(heldItem.getAmount() - 1);
+		game.trackProjectile(waterBomb);
+		int remaining = heldItem.getAmount() - 1;
+		if (remaining == 0) {
+			inv.setItem(slot, null);
+		} else {
+			heldItem.setAmount(remaining);
+			inv.setItem(slot, heldItem);
+		}
 	}
 }

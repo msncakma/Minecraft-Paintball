@@ -78,6 +78,7 @@ public class PbArenaHandler {
 			throw new IllegalArgumentException(Message.ARENA_MISSING.format(name));
 		}
 		PbArena arena = arenas.get(name);
+		arena.assertIdle();
 		arenas.remove(name);
 		ConfigurationSection arenasSection = backupConfig.getConfigurationSection("arenas");
 		arenasSection.set(name, null);

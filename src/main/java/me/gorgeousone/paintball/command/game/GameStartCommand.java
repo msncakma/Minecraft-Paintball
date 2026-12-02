@@ -58,7 +58,7 @@ public class GameStartCommand extends ArgCommand {
 		}
 		try {
 			lobby.startGame(usedFlags.contains("random"));
-		} catch (IllegalStateException e) {
+		} catch (IllegalArgumentException | IllegalStateException e) {
 			sender.sendMessage(e.getMessage());
 		}
 	}
