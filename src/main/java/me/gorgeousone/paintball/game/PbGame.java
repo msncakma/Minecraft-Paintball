@@ -52,6 +52,7 @@ public class PbGame {
 	private final JavaPlugin plugin;
 	private final PbKitHandler kitHandler;
 	private final CommandTrigger commandTrigger;
+	private final TimerBossBar timerBar;
 	private GameState state;
 	private final Set<UUID> players;
 	private final Map<TeamType, PbTeam> teams;
@@ -110,7 +111,10 @@ public class PbGame {
 	private long roundId;
 	private boolean cleaningRound;
 	private boolean rosterInterrupted;
+	private static final int PREPARATION_SECONDS = 8;
+	private static final int PREPARATION_STEPS_PER_SECOND = 10;
 	private BukkitRunnable roundCountdown;
+	private int preparationStepsLeft;
 	private BukkitRunnable restartTimer;
 	private final Set<Projectile> projectiles = new HashSet<>();
 	
@@ -122,7 +126,13 @@ public class PbGame {
 			PbKitHandler kitHandler,
 			Runnable onGameEnd,
 			CommandTrigger commandTrigger) {
+		this(plugin, kitHandler, onGameEnd, commandTrigger, new TimerBossBar());
+	}
+
+	PbGame(JavaPlugin plugin, PbKitHandler kitHandler, Runnable onGameEnd, CommandTrigger commandTrigger,
+	       TimerBossBar timerBar) {
 		this.plugin = plugin;
+		this.timerBar = timerBar;
 		this.kitHandler = kitHandler;
 		this.onGameEnd = onGameEnd;
 		this.commandTrigger = commandTrigger;
@@ -169,6 +179,7 @@ public class PbGame {
 		if (!players.remove(playerId)) {
 			return;
 		}
+		clean("timer viewer", () -> timerBar.remove(playerId));
 		if (persistenceTicket != null && participants.contains(playerId)) departed.add(playerId);
 		Player player = Bukkit.getPlayer(playerId);
 
@@ -295,6 +306,8 @@ public class PbGame {
 
 	void setPaused(boolean paused) {
 		this.paused = paused;
+		if (state == GameState.COUNTING_DOWN && roundCountdown != null) updatePreparationBar();
+		else if (state == GameState.RUNNING) updateMatchBar();
 		if (paused) {
 			List<Projectile> discarded = List.copyOf(projectiles);
 			projectiles.clear();
@@ -431,10 +444,12 @@ public class PbGame {
 	void addSpectatorBoard(Player player) {
 		gameBoard.addPlayer(player);
 		spectators.add(player.getUniqueId());
+		timerBar.add(player);
 		updateSpectators();
 	}
 
 	void removeSpectatorBoard(Player player) {
+		clean("timer viewer", () -> timerBar.remove(player.getUniqueId()));
 		if (gameBoard == null) return;
 		gameBoard.removePlayer(player);
 		spectators.remove(player.getUniqueId());
@@ -472,30 +487,42 @@ public class PbGame {
 		}
 	}
 	
-	//TODO find nice wrapper class?
+	private void updatePreparationBar() {
+		int seconds = (preparationStepsLeft + PREPARATION_STEPS_PER_SECOND - 1) / PREPARATION_STEPS_PER_SECOND;
+		timerBar.show(paused ? "Hazırlık duraklatıldı" : "Hazırlık", seconds, PREPARATION_SECONDS);
+	}
+
+	private void updateMatchBar() {
+		timerBar.show(roundStateLabel(), remainingSeconds(), rules.seconds());
+	}
+
 	private void startCountdown() {
-		allPlayers(p -> p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .5f, 1f));
 		long expectedRound = roundId;
+		allPlayers(p -> p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .5f, 1f));
+		if (expectedRound != roundId || state != GameState.COUNTING_DOWN) return;
+		preparationStepsLeft = PREPARATION_SECONDS * PREPARATION_STEPS_PER_SECOND;
+		updatePreparationBar();
+		allPlayers(timerBar::add);
 		roundCountdown = new BukkitRunnable() {
-			int time = 8 * 10;
-			
 			@Override
 			public void run() {
 				if (expectedRound != roundId || state != GameState.COUNTING_DOWN || paused) return;
-				if (time == 80) {
+				if (preparationStepsLeft == PREPARATION_SECONDS * PREPARATION_STEPS_PER_SECOND) {
 					allPlayers(p -> p.sendTitle(Message.UI_TITLE_GUNS[0], Message.UI_TITLE_GUNS[1]));
-				} else if (time == 40) {
+				} else if (preparationStepsLeft == 4 * PREPARATION_STEPS_PER_SECOND) {
 					allPlayers(p -> p.sendTitle(Message.UI_TITLE_WATER_BOMBS[0], Message.UI_TITLE_WATER_BOMBS[1]));
 				}
-				time -= 1;
+				if (expectedRound != roundId || state != GameState.COUNTING_DOWN || paused) return;
+				preparationStepsLeft--;
 				
-				if (time <= 0) {
+				if (preparationStepsLeft <= 0) {
 					this.cancel();
 					roundCountdown = null;
 					setRunning();
 					return;
 				}
-				if (time % 10 == 0) {
+				if (preparationStepsLeft % PREPARATION_STEPS_PER_SECOND == 0) {
+					updatePreparationBar();
 					allPlayers(p -> p.playSound(p.getLocation(), SoundUtil.RELOAD_SOUND, .5f, 1f));
 				}
 			}
@@ -510,6 +537,7 @@ public class PbGame {
 			return;
 		}
 		state = GameState.RUNNING;
+		updateMatchBar();
 		allPlayers(p -> p.playSound(p.getLocation(), SoundUtil.GAME_START_SOUND, 1.5f, 2f));
 		
 		if (!rules.respawns()) {
@@ -526,7 +554,10 @@ public class PbGame {
 				if (round != roundId || state != GameState.RUNNING || paused) return;
 				elapsedTicks += 1;
 				if (elapsedTicks >= rules.seconds() * 20) finishByScore();
-				else if (elapsedTicks % 20 == 0) updateAliveScores();
+				else if (elapsedTicks % 20 == 0) {
+					updateMatchBar();
+					updateAliveScores();
+				}
 			}
 		};
 		clock.runTaskTimer(plugin, 1, 1);
@@ -736,6 +767,7 @@ public class PbGame {
 	private void completeRound(PbTeam winner, UUID individualWinner) {
 		if (state != GameState.RUNNING) return;
 		state = GameState.OVER;
+		clean("timer bar", timerBar::clear);
 		PbTeam loser = winner == null ? null : teams.values().stream()
 				.filter(team -> team != winner).findFirst().orElse(null);
 		Set<UUID> teamWinners = winner == null ? Set.of() : winner.getPlayers();
@@ -846,6 +878,7 @@ public class PbGame {
 
 	private void cleanupRound() {
 		if (playedArena == null || cleaningRound) return;
+		clean("timer bar", timerBar::clear);
 		PbArena arena = playedArena;
 		persistRound(result);
 		cleaningRound = true;

@@ -31,6 +31,9 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.block.Block;
+import org.bukkit.boss.BarColor;
+import org.bukkit.boss.BarStyle;
+import org.bukkit.boss.BossBar;
 import org.bukkit.UnsafeValues;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
@@ -75,7 +78,9 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1331,6 +1336,224 @@ public class LifecycleReviewTest {
 		}
 	}
 
+
+	@Test
+	public void timerBarFollowsLobbyPreparationAndMatchUsingOneBar() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.COUNTDOWN_SECS = 2;
+			Player opponent = f.opponent();
+			f.configureMatch(RoundRules.Mode.TDM, opponent, 5, 3);
+			BossBar bar = f.onlyTimerBar();
+			assertEquals(Set.of(f.player, opponent), Set.copyOf(bar.getPlayers()));
+			f.assertTimer("Lobi geri sayımı · 00:02", 1.0);
+
+			Runnable countdown = f.lobbyTask.get();
+			countdown.run();
+			countdown.run();
+			f.assertTimer("Lobi geri sayımı · 00:01", 0.5);
+			countdown.run();
+			f.assertTimer("Hazırlık · 00:08", 1.0);
+			for (int step = 0; step < 10; step++) f.roundTask.get().run();
+			f.assertTimer("Hazırlık · 00:07", 7.0 / 8);
+			f.runCountdown();
+			f.assertTimer("Oynanıyor · 00:03", 1.0);
+			f.runClock(20);
+			f.assertTimer("Oynanıyor · 00:02", 2.0 / 3);
+			assertSame(bar, f.onlyTimerBar());
+			assertEquals(Set.of(f.player, opponent), Set.copyOf(bar.getPlayers()));
+
+			f.runClock(40);
+			assertEquals(GameState.OVER, f.lobby.getGame().getState());
+			assertTrue(bar.getPlayers().isEmpty());
+			countdown.run();
+			f.roundTask.get().run();
+			assertTrue(bar.getPlayers().isEmpty());
+		}
+	}
+
+	@Test
+	public void timerBarFreezesWithSessionAndAttachesLateSpectators() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.configureMatch(RoundRules.Mode.TDM, f.opponent(), 5, 3);
+			f.lobby.startSession();
+			for (int step = 0; step < 10; step++) f.roundTask.get().run();
+			f.lobby.pauseSession();
+			f.runCountdown();
+			f.assertTimer("Hazırlık duraklatıldı · 00:07", 7.0 / 8);
+			Player observer = f.opponent();
+			f.lobby.joinPlayer(observer);
+			BossBar bar = f.onlyTimerBar();
+			assertTrue(bar.getPlayers().contains(observer));
+
+			f.lobby.resumeSession();
+			f.runCountdown();
+			f.runClock(20);
+			f.lobby.pauseSession();
+			f.runClock(80);
+			assertEquals(2, f.lobby.getGame().remainingSeconds());
+			f.assertTimer("Duraklatıldı · 00:02", 2.0 / 3);
+			f.listener.onPlayerQuit(new PlayerQuitEvent(observer, ""));
+			assertFalse(bar.getPlayers().contains(observer));
+			assertTrue(bar.getPlayers().contains(f.player));
+			f.lobby.resumeSession();
+			f.runClock(20);
+			f.assertTimer("Oynanıyor · 00:01", 1.0 / 3);
+
+			f.handler.closeLobbies();
+			f.runClock(20);
+			assertTrue(bar.getPlayers().isEmpty());
+		}
+	}
+
+	@Test
+	public void timerBarClearsWhenPlayerReturnsToSpawnAndLobbyIsDeleted() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.COUNTDOWN_SECS = 2;
+			Location spawn = f.beginInSpawn();
+			Player opponent = f.opponent();
+			f.lobby.linkArena(f.arena(new Location(f.world, 20, 5, 0)));
+			f.join();
+			f.nextTick.get(0).run();
+			f.lobby.joinPlayer(opponent);
+			BossBar bar = f.onlyTimerBar();
+			Runnable cancelled = f.lobbyTask.get();
+			f.leave();
+			assertFalse(f.lobby.hasPlayer(f.id));
+			assertTrue(bar.getPlayers().isEmpty());
+			// Model the network sending the player back to Spawn after inventory restoration.
+			f.position.set(spawn);
+			cancelled.run();
+			assertTrue(bar.getPlayers().isEmpty());
+
+			f.join();
+			f.nextTick.get(1).run();
+			assertEquals(Set.of(f.player, opponent), Set.copyOf(bar.getPlayers()));
+			Runnable deleted = f.lobbyTask.get();
+			f.handler.deleteLobby(f.lobby);
+			deleted.run();
+			assertSame(bar, f.onlyTimerBar());
+			assertTrue(bar.getPlayers().isEmpty());
+		}
+	}
+
+	@Test
+	public void timerBarClampsProgressAndFormatsMinutes() throws Exception {
+		try (Fixture f = new Fixture()) {
+			TimerBossBar bar = new TimerBossBar();
+			bar.show("Oynanıyor", 65, 60);
+			f.assertTimer("Oynanıyor · 01:05", 1.0);
+			bar.show("Hazırlık", -1, 8);
+			f.assertTimer("Hazırlık · 00:00", 0.0);
+			bar.show("Tur arası", 0, 0);
+			f.assertTimer("Tur arası · 00:00", 0.0);
+		}
+	}
+
+	@Test
+	public void timerBarKeepsIntermissionProgressAcrossPauseAndResume() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.lobby.linkArena(f.arena(new Location(f.world, 20, 5, 0)));
+			f.lobby.configure(new RoundRules(RoundRules.Mode.TDM, 0, 4, 5, 1, 1, 0),
+					new SessionSettings(2, 4, TeamQueue.Policy.PRESERVE));
+			f.lobby.joinPlayer(f.player);
+			f.lobby.joinPlayer(f.opponent());
+			f.lobby.startSession();
+			f.runCountdown();
+			f.runClock(20);
+			f.resultsTask.get().run();
+			f.assertTimer("Tur arası · 00:04", 1.0);
+			Runnable intermission = f.lobbyTask.get();
+			intermission.run();
+			intermission.run();
+			f.lobby.pauseSession();
+			intermission.run();
+			f.assertTimer("Ara duraklatıldı · 00:03", 0.75);
+			f.lobby.resumeSession();
+			f.assertTimer("Tur arası · 00:03", 0.75);
+			f.lobby.stopSession();
+			assertTrue(f.onlyTimerBar().getPlayers().isEmpty());
+		}
+	}
+
+	@Test
+	public void resumeFromReturnTeleportKeepsFullConfiguredIntermission() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.lobby.linkArena(f.arena(new Location(f.world, 20, 5, 0)));
+			f.lobby.configure(new RoundRules(RoundRules.Mode.TDM, 0, 4, 5, 1, 1, 0),
+					new SessionSettings(2, 4, TeamQueue.Policy.PRESERVE));
+			f.lobby.joinPlayer(f.player);
+			Location returnSpawn = f.player.getLocation().clone();
+			f.lobby.joinPlayer(f.opponent());
+			f.lobby.startSession();
+			f.runCountdown();
+			f.runClock(20);
+			assertEquals(GameState.OVER, f.lobby.getGame().getState());
+			f.lobby.pauseSession();
+
+			AtomicBoolean resumedDuringReturn = new AtomicBoolean();
+			when(f.player.teleport(eq(returnSpawn))).thenAnswer(call -> {
+				assertEquals(GameState.LOBBYING, f.lobby.getGame().getState());
+				f.lobby.resumeSession();
+				resumedDuringReturn.set(true);
+				f.position.set(call.getArgument(0));
+				return true;
+			});
+			f.resultsTask.get().run();
+			assertTrue(resumedDuringReturn.get());
+			f.assertTimer("Tur arası · 00:04", 1.0);
+
+			Runnable intermission = f.lobbyTask.get();
+			for (int remaining = 4; remaining > 0; remaining--) {
+				intermission.run();
+				assertEquals(GameState.LOBBYING, f.lobby.getGame().getState());
+				f.assertTimer("Tur arası · 00:0" + remaining, remaining / 4.0);
+			}
+			intermission.run();
+			assertEquals(GameState.COUNTING_DOWN, f.lobby.getGame().getState());
+		}
+	}
+
+	@Test
+	public void spectatorLeavingFromVisibilityCallbackStaysRemovedAndRestored() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+			f.contents.set(original);
+			Player participant = f.opponent();
+			Player opponent = f.opponent();
+			f.lobby.linkArena(f.arena(new Location(f.world, 20, 5, 0)));
+			f.lobby.configure(new RoundRules(RoundRules.Mode.TDM, 0, 4, 5, 1, 1, 0),
+					new SessionSettings(2, 4, TeamQueue.Policy.PRESERVE));
+			f.lobby.joinPlayer(participant);
+			f.lobby.joinPlayer(opponent);
+			f.lobby.startSession();
+			f.runCountdown();
+			f.lobby.joinPlayer(f.player);
+			assertTrue(f.lobby.isSpectating(f.id));
+			assertTrue(f.onlyTimerBar().getPlayers().contains(f.player));
+			f.runClock(20);
+			assertEquals(GameState.OVER, f.lobby.getGame().getState());
+
+			f.bukkit.when(Bukkit::getOnlinePlayers).thenReturn(List.of(participant));
+			AtomicBoolean leftDuringPromotion = new AtomicBoolean();
+			doAnswer(call -> {
+				// Leaving also shows the spectator, so only the first callback removes them.
+				if (leftDuringPromotion.compareAndSet(false, true)) f.lobby.removePlayer(f.player, true);
+				return null;
+			}).when(participant).showPlayer(f.plugin, f.player);
+
+			f.resultsTask.get().run();
+			assertTrue(leftDuringPromotion.get());
+			assertNull(f.lobby.getMembership(f.id));
+			assertFalse(f.lobby.hasPlayer(f.id));
+			assertEquals(Set.of(participant.getUniqueId(), opponent.getUniqueId()), f.lobby.getGame().playerIds());
+			assertEquals(Set.of(participant, opponent), Set.copyOf(f.onlyTimerBar().getPlayers()));
+			assertArrayEquals(original, f.contents.get());
+			assertEquals(GameMode.SURVIVAL, f.player.getGameMode());
+			assertEquals(f.origin, f.position.get());
+			assertFalse(f.backup.exists());
+		}
+	}
+
 	private class Fixture implements AutoCloseable {
 		final UUID id = UUID.randomUUID();
 		final World world = mock(World.class);
@@ -1364,6 +1587,8 @@ public class LifecycleReviewTest {
 		final PlayerListener listener;
 		final int originalMax = ConfigSettings.MAX_PLAYERS;
 		final int originalMin = ConfigSettings.MIN_PLAYERS;
+		final int originalCountdown = ConfigSettings.COUNTDOWN_SECS;
+		final List<BossBar> timerBars = new ArrayList<>();
 		final String originalChatAlive = ConfigSettings.CHAT_PREFIX_ALIVE;
 		final String originalChatDead = ConfigSettings.CHAT_PREFIX_DEAD;
 		final HashMap<Enum<?>, Object> originals = new HashMap<>();
@@ -1418,6 +1643,17 @@ public class LifecycleReviewTest {
 			config.when(() -> ConfigUtil.loadConfig("lobbies", plugin)).thenReturn(new YamlConfiguration());
 			config.when(() -> ConfigUtil.spawnToYmlString(any(), anyBoolean())).thenReturn("spawn");
 			bukkit.when(Bukkit::getScheduler).thenReturn(scheduler);
+			bukkit.when(() -> Bukkit.createBossBar(anyString(), eq(BarColor.BLUE), eq(BarStyle.SOLID)))
+					.thenAnswer(call -> {
+						BossBar bar = mock(BossBar.class);
+						Set<Player> viewers = new LinkedHashSet<>();
+						when(bar.getPlayers()).thenAnswer(view -> List.copyOf(viewers));
+						doAnswer(add -> { viewers.add(add.getArgument(0)); return null; }).when(bar).addPlayer(any());
+						doAnswer(remove -> { viewers.remove(remove.getArgument(0)); return null; }).when(bar).removePlayer(any());
+						doAnswer(clear -> { viewers.clear(); return null; }).when(bar).removeAll();
+						timerBars.add(bar);
+						return bar;
+					});
 			when(scheduler.runTask(eq(plugin), any(Runnable.class))).thenAnswer(call -> {
 				BukkitTask task = mock(BukkitTask.class);
 				nextTick.add(call.getArgument(1));
@@ -1574,12 +1810,31 @@ public class LifecycleReviewTest {
 			bukkit.when(() -> Bukkit.getEntity(standId)).thenReturn(stand);
 		}
 
+		BossBar onlyTimerBar() {
+			assertEquals(1, timerBars.size());
+			return timerBars.get(0);
+		}
+
+		void assertTimer(String title, double progress) {
+			BossBar bar = onlyTimerBar();
+			ArgumentCaptor<String> titles = ArgumentCaptor.forClass(String.class);
+			verify(bar, atLeastOnce()).setTitle(titles.capture());
+			assertEquals(title, titles.getValue());
+			ArgumentCaptor<Double> amounts = ArgumentCaptor.forClass(Double.class);
+			verify(bar, atLeastOnce()).setProgress(amounts.capture());
+			assertEquals(progress, amounts.getValue(), 0.000001);
+		}
+
 		void configureMatch(RoundRules.Mode mode, Player opponent, int scoreLimit) {
+			configureMatch(mode, opponent, scoreLimit, 1);
+		}
+
+		void configureMatch(RoundRules.Mode mode, Player opponent, int scoreLimit, int seconds) {
 			Location spawn = new Location(world, 20, 5, 0);
 			PbArena arena = arena(spawn);
 			when(arena.getNeutralSpawns()).thenReturn(List.of(spawn, spawn.clone().add(8, 0, 0)));
 			lobby.linkArena(arena);
-			lobby.configure(new RoundRules(mode, 0, 4, scoreLimit, 1, 1, 0),
+			lobby.configure(new RoundRules(mode, 0, 4, scoreLimit, seconds, 1, 0),
 					new SessionSettings(2, 0, TeamQueue.Policy.PRESERVE));
 			lobby.joinPlayer(player);
 			lobby.joinPlayer(opponent);
@@ -1658,6 +1913,7 @@ public class LifecycleReviewTest {
 		@Override public void close() throws Exception {
 			ConfigSettings.MAX_PLAYERS = originalMax;
 			ConfigSettings.MIN_PLAYERS = originalMin;
+			ConfigSettings.COUNTDOWN_SECS = originalCountdown;
 			ConfigSettings.CHAT_PREFIX_ALIVE = originalChatAlive;
 			ConfigSettings.CHAT_PREFIX_DEAD = originalChatDead;
 			boards.close();

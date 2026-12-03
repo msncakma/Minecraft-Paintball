@@ -1,6 +1,19 @@
 # Paintball operatör teslimi
 
-## Doğrulanmış paket ve sınırlar
+## Kurulu güncelleme: etkinlik panosu, PvP uyarısı ve bossbar
+
+**Durum (3 Aralık 2026, 17:11 +03):** Son kaynak paketi kontrollü biçimde yalnız etkinlik sunucusuna kuruldu. `/reload` kullanılmadı.
+
+- Worker doğrulaması: Surefire raporlarında 130 Java testi, 0 failure / 0 error / 0 skipped. Bağımsız Codex statik incelemesi `passed: true`, bulgu yok. Aynı JAR beş izole Paper açılış senaryosunu geçti.
+- Kurulum öncesi tam sunucu yedeği ve MariaDB yedeği `/home/worker/workspace/paintball-rollbacks/20261203T170826/` altında; `SHA256SUMS` doğrulandı. DB yedeği altı temel tablonun veri dump'ı (`paintball-data-before.sql`) ve V1 şema tanımıdır (`paintball-v1-schema.sql`); DB hesabında `SHOW VIEW` olmadığından view'ları kapsayan tam `mariadb-dump` alınamadı. View'lar türetilmiş; uygulama şeması sürüm 1.
+- Geri dönüşte etkinlik sunucusunu temiz durdurup JAR/TAB'ı `event-before.tar` içinden geri al; eski JAR SHA-256 `d456fba4e9b4e2e499f2fd98bb23c30937954f5ab06f830c18367845319e1f02`, eski TAB SHA-256 `4f8181ca3b04809a5be8eba8554e0e61089b47eddf35067f41d4c25780098d87`. Uygulama verisi yeni açılıştan sonra değiştiğinden SQL yedeğini canlı DB üzerine körlemesine geri yükleme.
+- Kurulu JAR: `/home/worker/etkinlik/plugins/Minecraft-Paintball-1.3.3.jar`, SHA-256 `db2d2d85d688ae530e21e0231151bfb75fd218b0dab60154f9bea563e6e3625e`.
+- Kurulu TAB config: `/home/worker/etkinlik/plugins/TAB/config.yml`, SHA-256 `7d95a0f1efc98ada365dc93604614aea0f0a65935b2a31d82f242ffea411f596`; diğer TAB ayarlarına dokunulmadı.
+- 17:11:08 açılışı: TAB v6.1.0, ProtocolLib v5.4.0 ve MinecraftPaintball v1.3.3 etkin; MariaDB backend hazır; 6 arena ve 1 lobi yüklendi; takım glow etkin; Paper `Done` verdi ve `10.10.0.3:19815` dinlemesi açıldı. GrimAC'nin önceden görülen SLF4J(W) mesajları ERROR seviyesine yönleniyor; Paintball/TAB açılış hatası görülmedi.
+- Yedek anındaki DB: sürüm 1, 18 legacy satırı, 30 tamamlanmış tur sonucu, 15 event. Sonraki açılıştan sonra sorgu 33 tur sonucu ve 16 event gösterdi; rollback'te DB'yi eski dump ile körlemesine ezmeyin.
+- Üç istemci bağlandı; açılış/menü etkileşimi görüldü ancak tam istemci kabulü **geçti** sayılmadı. Aşağıdaki istemci testleri operatör tarafından tamamlanmalı. SMP/auth/lobi/proxyye işlem yapılmadı.
+
+## Önceki kurulu paket ve sınırlar
 
 Kurulu son JAR SHA-256: `d456fba4e9b4e2e499f2fd98bb23c30937954f5ab06f830c18367845319e1f02`.
 

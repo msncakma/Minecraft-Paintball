@@ -56,6 +56,7 @@ public class PbLobby {
 	private Location joinSpawn;
 	private Location exitSpawn;
 	private final List<PbArena> arenas;
+	private final TimerBossBar timerBar = new TimerBossBar();
 	private final PbGame game;
 	private final Map<UUID, Membership> memberships = new HashMap<>();
 	private final Set<UUID> departing = new LinkedHashSet<>();
@@ -64,6 +65,8 @@ public class PbLobby {
 	private final MapVoting mapVoting;
 	private final PbCountdown countdown;
 	private final PbCountdown intermission;
+	private int countdownTotal;
+	private int intermissionTotal;
 	private RoundRules rules;
 	private SessionSettings sessionSettings = SessionSettings.DEFAULT;
 	private PbSession session;
@@ -93,14 +96,20 @@ public class PbLobby {
 		this.arenas = new LinkedList<>();
 		this.teamQueue = new TeamQueue();
 		this.mapVoting = new MapVoting();
-		this.game = new PbGame(plugin, kitHandler, this::returnToLobby, commandTrigger);
+		this.game = new PbGame(plugin, kitHandler, this::returnToLobby, commandTrigger, timerBar);
 
 		this.equipment = new LobbyEquipment(teamQueue::onQueueForTeam, this::onMapVote, this::onSelectKit, this::onQuit, kitHandler);
 		this.countdown = new PbCountdown(this::onCountdownTick, this::onCountdownEnd, plugin);
 		this.intermission = new PbCountdown(seconds -> {
-			if (session != null) session.intermissionLeft = seconds;
+			if (session != null) {
+				session.intermissionLeft = seconds;
+				updateIntermissionBar();
+			}
 			updateLobbyBoard();
-		}, this::continueSession, plugin);
+		}, () -> {
+			timerBar.clear();
+			continueSession();
+		}, plugin);
 		createGameBoard();
 	}
 
@@ -245,7 +254,7 @@ public class PbLobby {
 			throw e;
 		}
 		settingsRevision++;
-		countdown.cancel();
+		cancelLobbyCountdown();
 		maybeCountdown();
 		updateLobbyBoard();
 	}
@@ -372,6 +381,7 @@ public class PbLobby {
 				player.setCollidable(false);
 				spectators.add(playerId);
 				Bukkit.getOnlinePlayers().forEach(this::hideSpectatorsFrom);
+				checkAdmission(player, membership, state, round, world);
 				game.addSpectatorBoard(player);
 				player.sendMessage(state == GameState.OVER ? game.outcomeLine() : "Maç devam ediyor. İzleyicisin.");
 			} else {
@@ -384,6 +394,7 @@ public class PbLobby {
 				if (arenas.isEmpty()) Message.LOBBY_ARENA_MISSING.send(player, name);
 			}
 			checkAdmission(player, membership, state, round, world);
+			if (!spectating) timerBar.add(player);
 			if (session != null) {
 				session.roster.add(playerId);
 				session.history.add(playerId);
@@ -436,7 +447,7 @@ public class PbLobby {
 			} else {
 				if (wasParticipant) cleanMembership(id, () -> game.removePlayer(id));
 				cleanMembership(id, () -> board.removePlayer(player));
-				if (!getRules().acceptsRoster(game.size())) cleanMembership(id, countdown::cancel);
+				if (!getRules().acceptsRoster(game.size())) cleanMembership(id, this::cancelLobbyCountdown);
 				cleanMembership(id, this::updateLobbyBoard);
 			}
 			cleanMembership(id, () -> kitHandler.removePlayer(id));
@@ -527,7 +538,25 @@ public class PbLobby {
 		replaceRotation(rotation);
 	}
 
+	private void startLobbyCountdown(int seconds) {
+		countdown.start(seconds);
+		countdownTotal = seconds;
+		updateCountdownBar(countdown.getSecondsLeft());
+		game.allPlayers(timerBar::add);
+	}
+
+	private void cancelLobbyCountdown() {
+		if (!countdown.isRunning()) return;
+		countdown.cancel();
+		timerBar.clear();
+	}
+
+	private void updateCountdownBar(int seconds) {
+		timerBar.show("Lobi geri sayımı", seconds, countdownTotal);
+	}
+
 	private void onCountdownTick(int secondsLeft) {
+		updateCountdownBar(secondsLeft);
 		updateLobbyBoard();
 
 		if (ANNOUNCEMENT_INTERVALS.contains(secondsLeft)) {
@@ -539,8 +568,9 @@ public class PbLobby {
 	}
 
 	private void onCountdownEnd() {
+		timerBar.clear();
 		if (!persistenceReady()) {
-			countdown.start(2);
+			startLobbyCountdown(2);
 			return;
 		}
 		try {
@@ -565,7 +595,7 @@ public class PbLobby {
 		}
 		if (compatible.isEmpty()) throw noArena();
 		PbArena arena = mapVoting.pickArena(List.copyOf(compatible.keySet()));
-		countdown.cancel();
+		cancelLobbyCountdown();
 		launchRound(arena, getRules(), assignment, compatible.get(arena), null, null, () -> {});
 		teamQueue.clear();
 	}
@@ -586,7 +616,10 @@ public class PbLobby {
 	public void pauseSession() {
 		PbSession current = requireSession();
 		current.paused = true;
-		intermission.cancel();
+		if (intermission.isRunning()) {
+			intermission.cancel();
+			updateIntermissionBar();
+		}
 		game.setPaused(true);
 		game.updateAliveScores();
 		updateLobbyBoard();
@@ -598,7 +631,10 @@ public class PbLobby {
 		current.paused = false;
 		game.setPaused(false);
 		game.updateAliveScores();
-		if (!game.isRunning()) startIntermission(current.intermissionLeft);
+		if (!rotating && !game.isRunning()) {
+			if (current.waiting) startIntermission(current.intermissionLeft);
+			else scheduleIntermission();
+		}
 		updateLobbyBoard();
 	}
 
@@ -702,7 +738,7 @@ public class PbLobby {
 			PbArena arena = current.rotation.get(index);
 			Map<TeamType, List<Location>> spawns = compatibleSpawns(arena, current.rules, assignment);
 			if (spawns == null) continue;
-			countdown.cancel();
+			cancelLobbyCountdown();
 			StatsService stats = stats();
 			StatsService.SessionTickets tickets = first && stats != null ? stats.reserveSession() : null;
 			if (first && stats != null && tickets == null) throw persistenceBusy();
@@ -755,13 +791,26 @@ public class PbLobby {
 	private void startIntermission(int seconds) {
 		session.waiting = false;
 		session.intermissionLeft = seconds;
-		if (!session.paused && !intermission.isRunning()) intermission.start(seconds);
+		intermissionTotal = seconds;
+		scheduleIntermission();
+	}
+
+	private void scheduleIntermission() {
+		if (intermission.isRunning()) return;
+		if (!session.paused) intermission.start(session.intermissionLeft);
+		updateIntermissionBar();
+		game.allPlayers(timerBar::add);
+	}
+
+	private void updateIntermissionBar() {
+		timerBar.show(session.paused ? "Ara duraklatıldı" : "Tur arası", session.intermissionLeft, intermissionTotal);
 	}
 
 	private void endSession(String reason) {
 		PbSession current = session;
 		session = null;
 		intermission.cancel();
+		timerBar.clear();
 		game.setSessionLine("");
 		if (current == null) return;
 		persistSession(current);
@@ -878,7 +927,10 @@ public class PbLobby {
 			player.setGameMode(GameMode.ADVENTURE);
 			if (!ownsPlayerState(player, membership, GameState.LOBBYING, round)) return;
 			if (player.getGameMode() != GameMode.ADVENTURE) throw new IllegalStateException("Oyun modu geçişi iptal edildi.");
-			for (Player viewer : Bukkit.getOnlinePlayers()) viewer.showPlayer(plugin, player);
+			for (Player viewer : Bukkit.getOnlinePlayers()) {
+				viewer.showPlayer(plugin, player);
+				if (!ownsPlayerState(player, membership, GameState.LOBBYING, round)) return;
+			}
 			spectators.remove(id);
 			game.joinPlayer(id);
 		} catch (RuntimeException e) {
@@ -894,7 +946,7 @@ public class PbLobby {
 	private void maybeCountdown() {
 		if (!closed && session == null && !rotating && !game.isRunning() && getRules().acceptsRoster(game.size())
 				&& !countdown.isRunning()) {
-			countdown.start(ConfigSettings.COUNTDOWN_SECS);
+			startLobbyCountdown(ConfigSettings.COUNTDOWN_SECS);
 		}
 	}
 
@@ -922,8 +974,9 @@ public class PbLobby {
 	public void reset() {
 		closed = true;
 		try {
-			countdown.cancel();
+			cancelLobbyCountdown();
 			intermission.cancel();
+			timerBar.clear();
 			PbSession current = session;
 			session = null;
 			if (current != null) {

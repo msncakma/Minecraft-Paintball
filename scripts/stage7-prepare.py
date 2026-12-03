@@ -167,6 +167,43 @@ def arena_checks(root):
               f"FFA={counts['neutral']}; physical validation required.")
 
 
+def event_scoreboards(tab):
+    """Generate the complete sidebar set for the dedicated event server."""
+    scoreboard = section(tab, "scoreboard")
+    scoreboard["enabled"] = True
+    boards = CommentedMap()
+    title = "&6&lZurnaCraft &8· &fPaintball"
+    active = [
+        "&7Mod &f%paintball_mode%", "&7Rol &f%paintball_role% %paintball_team%",
+        "&7Arena &f%paintball_arena%", "&7Tur &f%paintball_round_state% · %paintball_seconds% sn",
+        "&f%paintball_round_score%", "&6%paintball_round_outcome%",
+        "&6Tüm katılımcılar · İlk3(K/D)",
+        "&f%paintball_round_top_1%", "&f%paintball_round_top_2%", "&f%paintball_round_top_3%",
+        "&7Oturum &f%paintball_session%",
+    ]
+    for key, condition, lines in (
+        ("stage7-observer", "%paintball_observer%=true;%paintball_round_active%=true",
+         active + ["&7Katılımcı &f%paintball_participants% · &7İzleyici &f%paintball_spectators%"]),
+        ("stage7-match", "%paintball_active%=true;%paintball_round_active%=true", active),
+        ("stage7-idle", "%paintball_active%=true;%paintball_round_active%=false", [
+            "&7Lobi &f%paintball_lobby%", "&7Mod &f%paintball_mode%",
+            "&7Rol &f%paintball_role%", "&7Oturum &f%paintball_session%",
+            "&7Katılımcı &f%paintball_participants% · &7İzleyici &f%paintball_spectators%",
+        ]),
+    ):
+        boards[key] = {"display-condition": condition, "title": title, "lines": lines}
+    boards["stage7-welcome"] = {
+        "title": title,
+        "lines": [
+            "&6Paintball etkinliğine hoş geldin!",
+            "&7Oynamak için &f/pb menu",
+            "&7Yardım için &f/pb menu help",
+            "&7Modlar &fEleme · TDM · FFA",
+        ],
+    }
+    scoreboard["scoreboards"] = boards
+
+
 def prepare(root, style, design, logo, backend):
     arena_checks(root)
     files = {name: load(root, name, allow_empty=name == "TAB/users.yml") for name in (
@@ -185,29 +222,7 @@ def prepare(root, style, design, logo, backend):
         raise Invalid("TAB must load groups and users from event YAML.")
     section(tab, "tablist-name-formatting")["enabled"] = True
     section(tab, "scoreboard-teams")["enabled"] = False
-    scoreboard = section(tab, "scoreboard")
-    scoreboard["enabled"] = True
-    boards = section(scoreboard, "scoreboards")
-    title = "&6&lZurnaCraft &8· &fPaintball"
-    active = [
-        "&7Mod &f%paintball_mode%", "&7Rol &f%paintball_role% %paintball_team%",
-        "&7Arena &f%paintball_arena%", "&7Tur &f%paintball_round_state% · %paintball_seconds% sn",
-        "&f%paintball_round_score%", "&6%paintball_round_outcome%",
-        "&6Tüm katılımcılar · İlk3(K/D)",
-        "&f%paintball_round_top_1%", "&f%paintball_round_top_2%", "&f%paintball_round_top_3%",
-        "&7Oturum &f%paintball_session%",
-    ]
-    for key, condition, lines in (
-        ("stage7-idle", "%paintball_active%=true;%paintball_round_active%=false", [
-            "&7Lobi &f%paintball_lobby%", "&7Mod &f%paintball_mode%",
-            "&7Rol &f%paintball_role%", "&7Oturum &f%paintball_session%",
-            "&7Katılımcı &f%paintball_participants% · &7İzleyici &f%paintball_spectators%",
-        ]),
-        ("stage7-match", "%paintball_active%=true;%paintball_round_active%=true", active),
-        ("stage7-observer", "%paintball_observer%=true;%paintball_round_active%=true",
-         active + ["&7Katılımcı &f%paintball_participants% · &7İzleyici &f%paintball_spectators%"]),
-    ):
-        first(boards, key, {"display-condition": condition, "title": title, "lines": lines})
+    event_scoreboards(tab)
     selected_style(tab, files["TAB/animations.yml"], style, design, logo)
     groups = files["TAB/groups.yml"]
     section(groups, "_DEFAULT_").setdefault("tabprefix", "")

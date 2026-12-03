@@ -40,7 +40,7 @@ public class PlayerListener implements Listener {
 		this.kitHandler = kitHandler;
 	}
 	
-	@EventHandler
+	@EventHandler(priority = EventPriority.LOWEST)
 	public void onPlayerDamage(EntityDamageEvent event) {
 		if (!(event.getEntity() instanceof Player)) {
 			return;

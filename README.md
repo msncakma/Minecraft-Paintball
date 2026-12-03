@@ -29,6 +29,8 @@ https://www.spigotmc.org/resources/minecraft-paintball.109438/
 
 TDM and DM kits have no water bombs. Respawn tries safe unoccupied points after the configured delay and prefers the point farthest from living players. A point must be at least two blocks from every living player. If the first attempt fails, the game retries after one second. A second failure cancels the round. Spawn protection expires on the gameplay clock or on the player's first successful shot. The sidebar shows the mode, timer, spectator count, individual rankings, and team scores or survivors where applicable.
 
+On Paper 1.20.4, the boss bar at the top of the screen shows the current phase and remaining time in `mm:ss` during the lobby countdown, round preparation, match, and session intermission. The boss bar follows the same timers as gameplay and freezes when the session pauses. Spectators who join a round see its current timer. The bar clears when the timer ends or is cancelled and disappears for players who leave Paintball.
+
 Run `/pb arena add-spawn <arena> <ember|ice|neutral>` at each spawn point with `paintball.configure`. DM uses `neutral` only. Check the one-based indexes with `/pb arena list-spawns <arena>` and remove points with `/pb arena remove-spawn <arena> <ember|ice|neutral> <index>`. Legacy arena YAML still loads. Neutral points are stored in `spawns.neutral`. Spawns must be in the lobby and arena world, with safe footing and headroom. DM, TDM and exact-team profiles need a distinct point per starter. Team spawn lists may overlap if enough distinct blocks can be assigned across both teams. The flexible elimination profile can reuse safe points within a team.
 
 ### Commands and sessions
