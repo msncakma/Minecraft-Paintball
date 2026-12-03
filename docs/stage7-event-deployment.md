@@ -38,6 +38,16 @@ Run the focused TAB player-list and sidebar regressions from the worker checkout
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_stage7_scoreboard_fallback.py'
 ```
 
+## Optional Paintball menu compass
+
+The distribution defaults both `menu-compass.enabled` and `menu-compass.clear-inventory-on-join` to false, with an empty world allowlist. Stage 7 writes `allowed-worlds: [Spawn]` and sets both flags to true only with `--menu-compass`. Omit the option to stage both flags as false. Use the option on the dedicated event server where players have no items to preserve.
+
+With both flags enabled, an eligible server join in the exact world `Spawn` deletes all items in the player's inventory, including armor, offhand and the cursor, before compass issuance. Additional entries in `allowed-worlds` only extend compass availability. Eligibility requires the current `paintball.play` permission. Pending lobby entry, kit or spectator ownership, an active restore, an existing backup or a completed restore on the same connection skips join cleanup. World changes, inventory actions and Paintball returns can retry issuance while preserving ordinary items.
+
+The compass opens the same player menu as `/pb menu` with live permissions. It uses the fifth hotbar slot (index 4) and leaves the selected slot alone. Ownership requires byte value `1` at `minecraftpaintball:menu_compass` on a compass. When an ordinary item occupies the fifth slot, the player gets a message to free it. A completed inventory action, inventory close, item drop, hand swap, item consumption, block placement or item break can trigger a next-tick retry. Join, respawn, world change and completed Paintball return also trigger reconciliation. Changes made directly by other plugins can wait for the next qualifying event. Permission changes take effect on use, and issuance after a grant can wait for the next reconciliation.
+
+Hermes owns RED and GREEN verification on the worker. Apply the focused test changes to the baseline for RED and run them again with the implementation for GREEN. The Java baseline lacks the new listener and marker types. The Python baseline lacks the preparer option. On the implementation, run `mvn -Dtest=MenuCompassTest,LifecycleReviewTest,ItemUtilTest,PaintballMenusTest test` and the Python command above. Use the isolated Paper event setup for client packet and lifecycle checks. Production installation requires separate authorization for this feature.
+
 ## Event launcher
 
 Provision `$HOME/.config/zurna-paintball.env` privately for the unprivileged `worker` account as a canonical, worker-owned regular file with mode `600` and no symlink. Use trusted shell assignments for `PAINTBALL_DB_URL`, `PAINTBALL_DB_USER`, `PAINTBALL_DB_PASSWORD` and `PAINTBALL_DB_TLS`. Set the URL to `jdbc:mariadb://10.10.0.2:3306/paintball` and TLS to `disable` because the verified WireGuard path from `10.10.0.3` to `10.10.0.2` encrypts the transport.

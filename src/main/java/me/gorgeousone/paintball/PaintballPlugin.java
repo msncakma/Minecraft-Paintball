@@ -23,6 +23,7 @@ import me.gorgeousone.paintball.command.game.StatsMigrationCommand;
 import me.gorgeousone.paintball.command.game.SessionCommand;
 import me.gorgeousone.paintball.command.game.MenuCommand;
 import me.gorgeousone.paintball.glow.TeammateGlow;
+import me.gorgeousone.paintball.menu.MenuCompass;
 import me.gorgeousone.paintball.menu.PaintballMenus;
 import me.gorgeousone.paintball.papi.PresentationSnapshots;
 import me.gorgeousone.paintball.stats.StatsService;
@@ -71,6 +72,7 @@ public final class PaintballPlugin extends JavaPlugin {
 	private PbArenaHandler arenaHandler;
 	private CommandTrigger commandTrigger;
 	private PaintballMenus menus;
+	private MenuCompass menuCompass;
 	private PresentationSnapshots snapshots;
 	private StatsService stats;
 	private Runnable unhookPapi = () -> {};
@@ -105,17 +107,21 @@ public final class PaintballPlugin extends JavaPlugin {
 		ConfigSettings.BUKKIT_SIDEBAR = getConfig().getBoolean("presentation.bukkit-sidebar", true);
 		menus = new PaintballMenus(this, lobbyHandler, arenaHandler, kitHandler);
 		lobbyHandler.setMenus(menus);
+		menuCompass = new MenuCompass(this, lobbyHandler, menus);
+		lobbyHandler.setInventoryReconciliation(menuCompass::reconcileLater);
 		snapshots = new PresentationSnapshots(this, lobbyHandler, stats);
 		getServer().getScheduler().runTaskTimer(this, snapshots::refresh, 0, 5);
 		stopGlow = TeammateGlow.enable(this, lobbyHandler);
 		registerCommands();
 		registerListeners();
+		Bukkit.getOnlinePlayers().forEach(menuCompass::reconcileLater);
 		hookPapi();
 	}
 	
 	@Override
 	public void onDisable() {
 		try {
+			if (menuCompass != null) menuCompass.shutdown(Bukkit.getOnlinePlayers());
 			stopGlow.run();
 			if (menus != null) menus.closeMenus();
 			unhookPapi.run();
@@ -138,6 +144,7 @@ public final class PaintballPlugin extends JavaPlugin {
 		KitType.updateItems();
 		TeamType.updateItems();
 		applyServerTuning(previousMinimum);
+		if (menuCompass != null) Bukkit.getOnlinePlayers().forEach(menuCompass::reconcileLater);
 	}
 	
 	public void restoreTuning(List<String> paths) {
@@ -199,7 +206,7 @@ public final class PaintballPlugin extends JavaPlugin {
 				if (sender instanceof Player && (args.length == 0 || (args.length == 1
 						&& List.of("help", "yardım", "yardim").contains(args[0])))) {
 					try {
-						if (args.length == 0) menus.openPlayer((Player) sender);
+						if (args.length == 0) MenuCommand.openPlayer(menus, (Player) sender);
 						else menus.openHelp((Player) sender);
 					} catch (IllegalStateException e) {
 						me.gorgeousone.paintball.menu.Presentation.send(sender, e.getMessage());
@@ -267,6 +274,7 @@ public final class PaintballPlugin extends JavaPlugin {
 	private void registerListeners() {
 		PluginManager manager = Bukkit.getPluginManager();
 		manager.registerEvents(new PlayerListener(this, lobbyHandler, kitHandler), this);
+		manager.registerEvents(menuCompass, this);
 		manager.registerEvents(new ItemUseListener(lobbyHandler), this);
 		manager.registerEvents(new InventoryListener(lobbyHandler), this);
 		manager.registerEvents(new MovementListener(lobbyHandler), this);

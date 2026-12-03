@@ -4,8 +4,9 @@ import importlib.util
 import io
 from pathlib import Path
 import re
+import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location(
     "stage7", Path(__file__).resolve().parents[1] / "scripts/stage7-prepare.py")
@@ -33,7 +34,7 @@ default:
 """
 
 
-def generate(inherited=LEGACY_BOARDS, designs=FALLBACK_DESIGNS):
+def generate(inherited=LEGACY_BOARDS, designs=FALLBACK_DESIGNS, *, compass=None):
     tab = stage7.YAML_CODEC.load("""\
 layout: {enabled: false}
 global-playerlist: {enabled: false}
@@ -48,7 +49,7 @@ scoreboard:
     tab["scoreboard"]["scoreboards"] = stage7.YAML_CODEC.load(inherited)
     tab["header-footer"] = {"enabled": False, "designs": stage7.YAML_CODEC.load(designs)}
     configs = {
-        "Paintball/config.yml": {},
+        "Paintball/config.yml": {"menu-compass": {"enabled": True, "clear-inventory-on-join": True}},
         "TAB/config.yml": tab,
         "TAB/groups.yml": {},
         "TAB/users.yml": {},
@@ -57,6 +58,8 @@ scoreboard:
     }
     with patch.object(stage7, "arena_checks"), patch.object(
             stage7, "load", side_effect=lambda root, name, **kwargs: configs[name]):
+        if compass is not None:
+            return stage7.prepare(Path("event"), "local", menu_compass=compass)["Paintball/config.yml"]
         generated = stage7.prepare(Path("event"), "local")
     serialized = io.StringIO()
     stage7.YAML_CODEC.dump(generated["TAB/config.yml"], serialized)
@@ -73,6 +76,24 @@ def visible_board(boards, placeholders):
                for key, expected in (part.split("=", 1) for part in condition.split(";"))):
             return name
     return None
+
+
+class MenuCompassConfigTests(unittest.TestCase):
+    def test_event_preparer_requires_opt_in_and_limits_compass_to_spawn(self):
+        self.assertEqual(generate(compass=False)["menu-compass"],
+                         {"enabled": False, "allowed-worlds": ["Spawn"], "clear-inventory-on-join": False})
+        self.assertEqual(generate(compass=True)["menu-compass"],
+                         {"enabled": True, "allowed-worlds": ["Spawn"], "clear-inventory-on-join": True})
+
+    def test_cli_passes_explicit_opt_in_to_preparer(self):
+        private_input = Mock()
+        with patch.object(stage7.Path, "resolve", return_value=private_input), patch.object(
+                stage7.os, "umask"), patch.object(stage7, "prepare", return_value={}) as prepare:
+            for flags, enabled in (([], False), (["--menu-compass"], True)):
+                with self.subTest(flags=flags), patch.object(
+                        sys, "argv", ["stage7-prepare.py", "event", "--backend", "local", *flags]):
+                    stage7.main()
+                    prepare.assert_called_with(private_input, "local", menu_compass=enabled)
 
 
 class PlayerListTests(unittest.TestCase):

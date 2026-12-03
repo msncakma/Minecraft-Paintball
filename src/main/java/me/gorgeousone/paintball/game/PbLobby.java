@@ -459,6 +459,7 @@ public class PbLobby {
 				if (restored && !rollback && (wasParticipant || wasSpectator)) Message.PLAYER_LEAVE.send(player, name);
 			} finally {
 				departing.remove(id);
+				lobbyHandler.reconcileInventory(player);
 			}
 		}
 	}

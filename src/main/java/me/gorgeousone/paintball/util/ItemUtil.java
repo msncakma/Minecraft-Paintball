@@ -1,6 +1,8 @@
 package me.gorgeousone.paintball.util;
 
+import com.google.common.collect.MapMaker;
 import me.gorgeousone.paintball.ConfigSettings;
+import me.gorgeousone.paintball.menu.MenuCompassItem;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
@@ -24,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
@@ -34,6 +37,8 @@ public abstract class ItemUtil {
 
 	// Bukkit admission, quit and restore callbacks run synchronously on the server thread.
 	private static final Set<UUID> RESTORING = new HashSet<>();
+	// Weak keys use object identity, so a reconnect with the same UUID starts fresh.
+	private static final Map<Player, Boolean> RESTORED_CONNECTIONS = new MapMaker().weakKeys().makeMap();
 
 	private ItemUtil() {}
 
@@ -71,6 +76,7 @@ public abstract class ItemUtil {
 			if (findBackup(folder, player.getUniqueId()) != null) {
 				throw new IllegalStateException("A Paintball player backup is still pending. Use /pb leave to recover it.");
 			}
+			MenuCompassItem.clear(player);
 			writeBackup(folder.toPath(), player.getUniqueId(), snapshot(player, spawn));
 		} catch (IOException e) {
 			plugin.getLogger().log(Level.SEVERE, "Could not save Paintball backup for " + player.getUniqueId(), e);
@@ -153,6 +159,10 @@ public abstract class ItemUtil {
 		return RESTORING.contains(id);
 	}
 
+	public static boolean restoredOnConnection(Player player) {
+		return RESTORED_CONNECTIONS.containsKey(player);
+	}
+
 	public static boolean hasPlayerBackup(Player player, JavaPlugin plugin) {
 		try {
 			return findBackup(new File(plugin.getDataFolder(), BACKUPS_FOLDER), player.getUniqueId()) != null;
@@ -224,6 +234,7 @@ public abstract class ItemUtil {
 				}
 				throw failure;
 			}
+			RESTORED_CONNECTIONS.put(player, true);
 			return true;
 		} catch (IOException | InvalidConfigurationException | RuntimeException e) {
 			plugin.getLogger().log(Level.WARNING, "Paintball backup retained for " + id, e);
@@ -279,7 +290,7 @@ public abstract class ItemUtil {
 			int slot = Integer.parseInt(key);
 			ItemStack item = items.getItemStack(key);
 			if (slot < 0 || slot >= size || item == null) throw new IllegalArgumentException("Invalid snapshot slot " + key);
-			result[slot] = item;
+			if (!MenuCompassItem.isOwned(item)) result[slot] = item;
 		}
 		return result;
 	}

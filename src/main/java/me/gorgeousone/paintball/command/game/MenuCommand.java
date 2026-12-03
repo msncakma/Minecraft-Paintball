@@ -20,12 +20,24 @@ public final class MenuCommand extends BaseCommand {
     @Override protected void onCommand(CommandSender sender, String[] args) {
         Player player = (Player) sender;
         try {
-            if (args.length == 0) menus.openPlayer(player);
+            if (args.length == 0) openPlayer(menus, player);
             else if (args.length == 1 && List.of("admin", "yönetim", "yonetim").contains(args[0])) {
                 menus.openAdmin(player, 0);
             } else if (args.length == 1 && List.of("help", "yardım", "yardim").contains(args[0])) {
                 menus.openHelp(player);
             } else sendUsage(sender);
+        } catch (IllegalStateException e) {
+            Presentation.send(player, e.getMessage());
+        }
+    }
+
+    public static void openPlayer(PaintballMenus menus, Player player) {
+        if (!player.hasPermission("paintball.play")) {
+            Presentation.send(player, Presentation.NO_ACCESS);
+            return;
+        }
+        try {
+            menus.openPlayer(player);
         } catch (IllegalStateException e) {
             Presentation.send(player, e.getMessage());
         }

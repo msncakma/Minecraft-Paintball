@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -42,6 +43,7 @@ public class PbLobbyHandler {
 	private final Map<String, PbLobby> lobbies;
 	private final Map<UUID, PendingEntry> pendingEntries = new HashMap<>();
 	private boolean closing;
+	private Consumer<Player> reconcileInventory = player -> {};
 
 	// The request object is the token. It owns no player state or Player reference.
 	private static final class PendingEntry {
@@ -68,6 +70,22 @@ public class PbLobbyHandler {
 	
 	public void setMenus(PaintballMenus menus) {
 		this.menus = menus;
+	}
+
+	public void setInventoryReconciliation(Consumer<Player> reconciliation) {
+		reconcileInventory = reconciliation;
+	}
+
+	void reconcileInventory(Player player) {
+		if (!closing) reconcileInventory.accept(player);
+	}
+
+	public boolean hasPlayerKit(UUID id) {
+		return kitHandler.hasPlayerKit(id);
+	}
+
+	public boolean hasPendingEntry(UUID id) {
+		return pendingEntries.containsKey(id);
 	}
 
 	public void closeMenu(Player player) {
@@ -145,7 +163,11 @@ public class PbLobbyHandler {
 		Location destination = lobby.getJoinSpawn().clone();
 		World world = destination.getWorld();
 		if (player.getWorld().equals(world)) {
-			lobby.joinPlayer(player);
+			try {
+				lobby.joinPlayer(player);
+			} finally {
+				reconcileInventory(player);
+			}
 			return;
 		}
 
@@ -161,7 +183,7 @@ public class PbLobbyHandler {
 			if (!teleported) throw new IllegalStateException("Paintball dünyasına geçiş iptal edildi.");
 			entry.task = Bukkit.getScheduler().runTask(plugin, () -> finishEntry(id, entry));
 		} finally {
-			if (entry.task == null) pendingEntries.remove(id, entry);
+			if (entry.task == null && pendingEntries.remove(id, entry)) reconcileInventory(player);
 		}
 	}
 
@@ -172,6 +194,7 @@ public class PbLobbyHandler {
 		PbLobby lobby = entry.lobby;
 		if (!entry.world.equals(player.getWorld()) || getLobby(lobby.getName()) != lobby
 				|| !entry.lobbyState.equals(lobby.entryState())) {
+			reconcileInventory(player);
 			player.sendMessage("Paintball katılımı kesildi. Tekrar katılmayı dene.");
 			return;
 		}
@@ -180,6 +203,8 @@ public class PbLobbyHandler {
 			lobby.joinPlayer(player);
 		} catch (IllegalArgumentException | IllegalStateException e) {
 			player.sendMessage(e.getMessage());
+		} finally {
+			reconcileInventory(player);
 		}
 	}
 
@@ -194,6 +219,10 @@ public class PbLobbyHandler {
 		if (entry.task != null) {
 			pendingEntries.remove(id, entry);
 			entry.task.cancel();
+			if (!closing) {
+				Player player = Bukkit.getPlayer(id);
+				if (player != null) reconcileInventory(player);
+			}
 		}
 		// While teleport hooks are on the stack, keep the cancelled token until teleport returns.
 		return true;
@@ -322,7 +351,10 @@ public class PbLobbyHandler {
 		if (!ItemUtil.hasPlayerBackup(player, plugin)) return false;
 		boolean restored = inPlace ? ItemUtil.restorePlayerInPlace(player, plugin)
 				: ItemUtil.loadPlayerBackup(player, plugin, true);
-		if (restored) player.sendMessage("Paintball envanter yedeğin geri yüklendi.");
+		if (restored) {
+			reconcileInventory(player);
+			player.sendMessage("Paintball envanter yedeğin geri yüklendi.");
+		}
 		return true;
 	}
 

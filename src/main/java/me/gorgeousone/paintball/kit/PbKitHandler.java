@@ -47,6 +47,10 @@ public class PbKitHandler {
 		return KITS.get(kitType);
 	}
 	
+	public boolean hasPlayerKit(UUID playerId) {
+		return playerKits.containsKey(playerId);
+	}
+
 	public KitType getKitType(UUID playerId) {
 		playerKits.putIfAbsent(playerId, KitType.RIFLE);
 		return playerKits.get(playerId);

@@ -167,7 +167,7 @@ def event_scoreboards(tab):
     scoreboard["scoreboards"] = boards
 
 
-def prepare(root, backend):
+def prepare(root, backend, *, menu_compass=False):
     arena_checks(root)
     files = {name: load(root, name, allow_empty=name == "TAB/users.yml") for name in (
         "Paintball/config.yml", "TAB/config.yml", "TAB/groups.yml", "TAB/users.yml",
@@ -176,6 +176,9 @@ def prepare(root, backend):
     section(paintball, "presentation").update(
         {"teammate-glow": True, "bukkit-sidebar": False, "external-chat": True})
     section(paintball, "persistence")["backend"] = backend
+    section(paintball, "menu-compass").update(
+        {"enabled": menu_compass, "allowed-worlds": ["Spawn"],
+         "clear-inventory-on-join": menu_compass})
 
     tab = files["TAB/config.yml"]
     for key in ("layout", "global-playerlist"):
@@ -206,6 +209,9 @@ def main():
     )
     parser.add_argument("input", type=Path, help="Private event plugin-config snapshot")
     parser.add_argument("--backend", required=True, choices=("local", "mariadb"))
+    parser.add_argument("--menu-compass", action="store_true",
+                        help=("Enable the slot 5 menu compass and delete carried items, armor, offhand and cursor "
+                              "items on eligible Spawn joins"))
     parser.add_argument("--stage", type=Path, help="New output directory. Omit for dry-run.")
     args = parser.parse_args()
     os.umask(0o077)
@@ -217,7 +223,7 @@ def main():
                 output.is_relative_to(path) or path.is_relative_to(output)
                 for path in (root, PRODUCTION, PRODUCTION.resolve())):
             raise Invalid("Output must be new and separate from inputs and production.")
-    files = prepare(root, args.backend)
+    files = prepare(root, args.backend, menu_compass=args.menu_compass)
     serialized = {}
     for name, config in files.items():
         buffer = io.StringIO()

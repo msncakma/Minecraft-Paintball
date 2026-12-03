@@ -36,6 +36,13 @@ presentation:
     # Optional on Paper 1.20.4 with ProtocolLib 5.4.0. Applied at startup.
     teammate-glow: false
 
+# Enable only on the dedicated event server. World names are case-sensitive.
+menu-compass:
+    enabled: false
+    allowed-worlds: []
+    # Deletes storage, armor, offhand and cursor items on eligible joins in exactly Spawn.
+    clear-inventory-on-join: false
+
 # Restart required to change the backend. MariaDB credentials come from runtime environment variables.
 persistence:
     backend: local
