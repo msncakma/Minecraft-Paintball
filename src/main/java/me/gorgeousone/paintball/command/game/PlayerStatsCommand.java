@@ -28,6 +28,7 @@ public class PlayerStatsCommand extends ArgCommand {
 	
 	public PlayerStatsCommand(JavaPlugin plugin) {
 		super("stats");
+		addAlias("istatistik");
 		this.addArg(new Argument("player", ArgType.STRING).setDefault("~"));
 		setPlayerRequired(false);
 		
@@ -53,6 +54,10 @@ public class PlayerStatsCommand extends ArgCommand {
 				return;
 			}
 		}
+		showStats(plugin, sender, player);
+	}
+
+	public static void showStats(JavaPlugin plugin, CommandSender sender, OfflinePlayer player) {
 		File backupFile = ConfigUtil.matchFirstFile(player.getUniqueId().toString(), "player_stats", plugin);
 		
 		if (backupFile == null) {
@@ -62,17 +67,17 @@ public class PlayerStatsCommand extends ArgCommand {
 		listStats(sender, player.getName(), YamlConfiguration.loadConfiguration(backupFile));
 	}
 	
-	private void listStats(CommandSender sender, String playerName, YamlConfiguration statsConfig) {
-		String gamesData = "§7┌───§e Stats for §f§l%s: §7────\n" +
-		                   "§7│ games played: §f%d\n" +
-		                   "§7│ Win/Loss: §f%d/%d\n" +
-		                   "§7│ K/D: §f%d/%d %.2f\n" +
-		                   "§7│ revives: §f%d\n" +
+	private static void listStats(CommandSender sender, String playerName, YamlConfiguration statsConfig) {
+		String gamesData = "§7┌───§e İstatistik · §f§l%s: §7────\n" +
+		                   "§7│ Oynanan tur §f%d\n" +
+		                   "§7│ Galibiyet / mağlubiyet §f%d/%d\n" +
+		                   "§7│ Eleme / ölüm §f%d/%d %.2f\n" +
+		                   "§7│ Canlandırma §f%d\n" +
 		                   "§7│\n";
 		String gunData = "§7│ §e%s\n" +
-		                 "§7│ ├ times used: §f%d\n" +
-		                 "§7│ ├ shots fired: §f%d\n" +
-		                 "§7│ └ accuracy: §f%.1f%%\n";
+		                 "§7│ ├ Seçim §f%d\n" +
+		                 "§7│ ├ Atış §f%d\n" +
+		                 "§7│ └ İsabet §f%.1f%%\n";
 		
 		int gamesPlayed = statsConfig.getInt("games-played");
 		int gamesWon = statsConfig.getInt("games-won");
@@ -85,7 +90,7 @@ public class PlayerStatsCommand extends ArgCommand {
 		for (KitType kitType : KitType.values()) {
 			String gunKey = "gun-stats." + kitType.name().toLowerCase().replace("_", "-");
 			
-			String shortGunName = kitType.gunName.substring(12);
+			String shortGunName = kitType.gunName;
 			int timesUsed = statsConfig.getInt(gunKey + ".times-used");
 			int shotsFired = statsConfig.getInt(gunKey + ".shots-fired");
 			float accuracy = shotsFired == 0 ? 0f : 100f * statsConfig.getInt(gunKey + ".bullet-hits") / shotsFired;

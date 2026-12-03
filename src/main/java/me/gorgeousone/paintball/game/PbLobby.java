@@ -10,6 +10,8 @@ import me.gorgeousone.paintball.equipment.Equipment;
 import me.gorgeousone.paintball.equipment.LobbyEquipment;
 import me.gorgeousone.paintball.equipment.SlotClickEvent;
 import me.gorgeousone.paintball.kit.PbKitHandler;
+import me.gorgeousone.paintball.kit.KitType;
+import me.gorgeousone.paintball.menu.Presentation;
 import me.gorgeousone.paintball.team.TeamType;
 import me.gorgeousone.paintball.util.ConfigUtil;
 import me.gorgeousone.paintball.util.ItemUtil;
@@ -23,7 +25,6 @@ import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.HashMap;
@@ -64,7 +65,7 @@ public class PbLobby {
 	private SessionSettings sessionSettings = SessionSettings.DEFAULT;
 	private PbSession session;
 	private boolean rotating;
-	private Equipment equipment;
+	private LobbyEquipment equipment;
 	private GameBoard board;
 	private boolean closed;
 
@@ -84,7 +85,7 @@ public class PbLobby {
 		this.plugin = plugin;
 
 		this.name = name;
-		this.joinSpawn = LocationUtil.cleanSpawn(joinSpawn);
+		this.joinSpawn = LocationUtil.cleanSpawn(joinSpawn.clone());
 
 		this.arenas = new LinkedList<>();
 		this.teamQueue = new TeamQueue();
@@ -129,8 +130,14 @@ public class PbLobby {
 	}
 
 	public void setJoinSpawn(Location pos) {
-		this.joinSpawn = LocationUtil.cleanSpawn(pos);
-		lobbyHandler.saveLobby(this);
+		Location previous = joinSpawn;
+		joinSpawn = LocationUtil.cleanSpawn(pos.clone());
+		try {
+			lobbyHandler.saveLobby(this);
+		} catch (RuntimeException e) {
+			joinSpawn = previous;
+			throw e;
+		}
 	}
 
 	public Location getExitSpawn() {
@@ -138,8 +145,14 @@ public class PbLobby {
 	}
 
 	public void setExitSpawn(Location pos) {
-		this.exitSpawn = LocationUtil.cleanSpawn(pos);
-		lobbyHandler.saveLobby(this);
+		Location previous = exitSpawn;
+		exitSpawn = LocationUtil.cleanSpawn(pos.clone());
+		try {
+			lobbyHandler.saveLobby(this);
+		} catch (RuntimeException e) {
+			exitSpawn = previous;
+			throw e;
+		}
 	}
 
 	public Equipment getEquip() {
@@ -157,6 +170,8 @@ public class PbLobby {
 	public boolean hasPlayer(UUID playerId) {
 		return game.hasPlayer(playerId) || isSpectating(playerId);
 	}
+
+	public int spectatorCount() { return spectators.size(); }
 
 	public boolean isSpectating(UUID playerId) {
 		return spectators.contains(playerId);
@@ -190,14 +205,80 @@ public class PbLobby {
 		return sessionSettings;
 	}
 
+	private final Map<Integer, LobbyProfile> savedProfiles = new java.util.HashMap<>();
+	private long settingsRevision;
+
+	public boolean usesServerTuning() {
+		return session != null || game.isRunning() || game.isCleaningRound() || rotating || countdown.isRunning();
+	}
+
+	public List<?> menuState() {
+		return List.of(settingsRevision, game.getRoundId(), game.getState(), session == null ? this : session,
+				session != null && session.paused, session != null && session.waiting, closed, rotating, Map.copyOf(memberships), countdown.isRunning(),
+				getArenas());
+	}
+
+	public void assertConfigurable() {
+		if (closed || session != null || game.isRunning() || game.isCleaningRound() || rotating) {
+			throw new IllegalStateException("Önce mevcut turu veya oturumu bitir.");
+		}
+	}
+
 	public void configure(RoundRules profile, SessionSettings settings) {
-		if (session != null || game.isRunning() || rotating) throw new IllegalStateException("Önce mevcut turu veya oturumu bitirin.");
-		if (memberships.size() > profile.rosterLimit()) throw new IllegalArgumentException("Yeni kapasite mevcut kadrodan küçük.");
-		rules = java.util.Objects.requireNonNull(profile);
+		assertConfigurable();
+		RoundRules effective = profile == null ? RoundRules.defaults() : profile;
+		if (memberships.size() > effective.rosterLimit()) throw new IllegalArgumentException("Yeni kapasite mevcut kadrodan küçük.");
+		RoundRules previousRules = rules;
+		SessionSettings previousSettings = sessionSettings;
 		sessionSettings = java.util.Objects.requireNonNull(settings);
+		rules = profile;
+		try {
+			lobbyHandler.saveLobby(this);
+		} catch (RuntimeException e) {
+			rules = previousRules;
+			sessionSettings = previousSettings;
+			throw e;
+		}
+		settingsRevision++;
 		countdown.cancel();
-		lobbyHandler.saveLobby(this);
+		maybeCountdown();
 		updateLobbyBoard();
+	}
+
+	public LobbyProfile savedProfile(int slot) {
+		return savedProfiles.get(slot);
+	}
+
+	public void saveProfile(int slot) {
+		assertConfigurable();
+		LobbyProfile previous = savedProfiles.put(slot, new LobbyProfile(getRules(), sessionSettings));
+		try {
+			lobbyHandler.saveLobby(this);
+		} catch (RuntimeException e) {
+			if (previous == null) savedProfiles.remove(slot);
+			else savedProfiles.put(slot, previous);
+			throw e;
+		}
+		settingsRevision++;
+	}
+
+	void replaceRotation(List<PbArena> rotation) {
+		assertConfigurable();
+		if (new java.util.HashSet<>(rotation).size() != rotation.size()) {
+			throw new IllegalArgumentException("Arena rotasyonunda tekrar var.");
+		}
+		List<PbArena> previous = getArenas();
+		arenas.clear();
+		arenas.addAll(rotation);
+		try {
+			lobbyHandler.saveLobby(this);
+		} catch (RuntimeException e) {
+			arenas.clear();
+			arenas.addAll(previous);
+			throw e;
+		}
+		settingsRevision++;
+		maybeCountdown();
 	}
 
 	public String sessionStatus() {
@@ -210,17 +291,17 @@ public class PbLobby {
 
 	public String profileStatus() {
 		RoundRules profile = getRules();
-		return profile.mode() + " · Kapasite " + profile.rosterLimit() + (profile.freeForAll() ? "" : " · Takım başı " + (profile.teamSize() == 0 ? "esnek" : profile.teamSize()))
+		return Presentation.mode(profile.mode()) + " · Kapasite " + profile.rosterLimit() + (profile.freeForAll() ? "" : " · Takım başı " + (profile.teamSize() == 0 ? "esnek" : profile.teamSize()))
 				+ " · Süre " + profile.seconds() + " sn"
 				+ (profile.respawns() ? " · Skor " + profile.scoreLimit()
-				+ " · Respawn " + profile.respawnSeconds() + " sn · Koruma " + profile.protectionSeconds() + " sn" : "")
+				+ " · Yeniden doğuş " + profile.respawnSeconds() + " sn · Koruma " + profile.protectionSeconds() + " sn" : "")
 				+ " · " + sessionSettings.rounds() + " tur · Ara " + sessionSettings.intermissionSeconds()
 				+ " sn · " + sessionSettings.teamPolicy();
 	}
 
 	private static String teamWins(PbSession current) {
-		return "Ember " + current.teamWins.getOrDefault(TeamType.EMBER, 0)
-				+ " / Ice " + current.teamWins.getOrDefault(TeamType.ICE, 0);
+		return "Kor " + current.teamWins.getOrDefault(TeamType.EMBER, 0)
+				+ " / Buz " + current.teamWins.getOrDefault(TeamType.ICE, 0);
 	}
 
 	/**
@@ -234,30 +315,30 @@ public class PbLobby {
 			throw new IllegalArgumentException(Message.LOBBY_ALREADY_JOINED.format(currentLobby.getName()));
 		}
 		if (closed || lobbyHandler.isClosing()) {
-			throw new IllegalStateException("This Paintball lobby is closing.");
+			throw new IllegalStateException("Paintball lobisi kapanıyor.");
 		}
 		GameState state = game.getState();
 		long round = game.getRoundId();
 		if (rotating) throw new IllegalStateException("Paintball turu değişiyor. Birazdan tekrar katılabilirsiniz.");
-		Admission admission = admission(state, memberships.size(), 0, getRules().rosterLimit());
+		Admission admission = admission(state, memberships.size(), 0, (session == null ? getRules() : session.rules).rosterLimit());
 		if (admission == Admission.FULL) {
 			throw new IllegalStateException(Message.LOBBY_FULL.format(name));
 		}
 		boolean spectating = admission == Admission.SPECTATOR;
 		if (spectating && !game.canSpectate()) {
-			throw new IllegalStateException("Wait until the Paintball arena is ready.");
+			throw new IllegalStateException("Arena hazırlanınca tekrar katılmayı dene.");
 		}
 		Location spawn = spectating ? getSpectatorSpawn() : joinSpawn;
 		World world = spawn.getWorld();
 		if (!player.getWorld().equals(world)) {
-			throw new IllegalStateException("Enter the Paintball world's lobby before joining.");
+			throw new IllegalStateException("Katılmadan önce Paintball lobisinin dünyasına git.");
 		}
 		ItemUtil.saveInventory(player, getExitSpawn(), plugin);
 		Membership membership = new Membership();
 		memberships.put(playerId, membership);
 		try {
 			if (!LocationUtil.tpWithinWorld(player, spawn)) {
-				throw new IllegalStateException("Could not teleport you to Paintball.");
+				throw new IllegalStateException("Paintball lobisine ışınlanamadın.");
 			}
 			checkAdmission(player, membership, state, round, world);
 			membership.prepared = true;
@@ -265,7 +346,7 @@ public class PbLobby {
 			GameMode mode = spectating ? GameMode.SPECTATOR : GameMode.ADVENTURE;
 			player.setGameMode(mode);
 			checkAdmission(player, membership, state, round, world);
-			if (player.getGameMode() != mode) throw new IllegalStateException("Paintball game mode change was cancelled.");
+			if (player.getGameMode() != mode) throw new IllegalStateException("Oyun modu geçişi iptal edildi.");
 			if (spectating) {
 				player.setAllowFlight(true);
 				player.setFlying(true);
@@ -299,7 +380,7 @@ public class PbLobby {
 
 	private void checkAdmission(Player player, Membership membership, GameState state, long round, World world) {
 		if (!ownsPlayerState(player, membership, state, round) || !world.equals(player.getWorld())) {
-			throw new IllegalStateException("Paintball admission was interrupted.");
+			throw new IllegalStateException("Paintball katılımı kesildi.");
 		}
 	}
 
@@ -368,24 +449,40 @@ public class PbLobby {
 	}
 
 	private void onSelectKit(SlotClickEvent event) {
-		kitHandler.openKitSelectUI(event.getPlayer());
+		lobbyHandler.openKit(event.getPlayer(), this);
 	}
 
-	private void onMapVote(SlotClickEvent slotClickEvent) {
-		Player player = slotClickEvent.getPlayer();
-		MapVoting.openMapVoteUI(player, getArenas(), arenas.indexOf(mapVoting.getVote(player.getUniqueId())));
+	private void onMapVote(SlotClickEvent event) {
+		lobbyHandler.openVote(event.getPlayer(), this);
 	}
 
-	public void addMapVote(Player player, Inventory mapVoter, int arenaIdx) {
-		UUID playerId = player.getUniqueId();
-
-		if (arenaIdx < 0 || arenaIdx >= arenas.size()) {
-			return;
+	public void assertCanChoose(Player player) {
+		UUID id = player.getUniqueId();
+		if (closed || rotating || !game.hasPlayer(id) || game.isRunning() || isSpectating(id)) {
+			throw new IllegalStateException("Bu seçimi lobiye döndüğünde yapabilirsin.");
 		}
-		PbArena lastVote = mapVoting.getVote(playerId);
-		mapVoting.toggleVote(playerId, arenas.get(arenaIdx));
-		MapVoting.toggleMapVote(mapVoter, arenaIdx, arenas.indexOf(lastVote));
-		player.playSound(player.getEyeLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 2f);
+	}
+
+	public void chooseKit(Player player, KitType kit) {
+		assertCanChoose(player);
+		if (kitHandler.getKitType(player.getUniqueId()) == kit) return;
+		kitHandler.setKit(player.getUniqueId(), kit);
+		equipment.changeKit(player, kit);
+	}
+
+	public void chooseTeam(Player player, TeamType team) {
+		assertCanChoose(player);
+		teamQueue.togglePreference(player, team);
+	}
+
+	public PbArena voteOf(UUID player) {
+		return mapVoting.getVote(player);
+	}
+
+	public void vote(Player player, PbArena arena) {
+		assertCanChoose(player);
+		if (!arenas.contains(arena)) throw new IllegalArgumentException("Arena artık lobiye bağlı değil.");
+		mapVoting.toggleVote(player.getUniqueId(), arena);
 	}
 
 	public List<PbArena> getArenas() {
@@ -405,8 +502,9 @@ public class PbLobby {
 		if (!arenas.contains(arena)) {
 			throw new IllegalArgumentException(Message.ARENA_NOT_LINKED.format(arena.getName()));
 		}
-		arenas.remove(arena);
-		lobbyHandler.saveLobby(this);
+		List<PbArena> rotation = getArenas();
+		rotation.remove(arena);
+		replaceRotation(rotation);
 	}
 
 	private void onCountdownTick(int secondsLeft) {
@@ -696,7 +794,7 @@ public class PbLobby {
 		try {
 			player.setGameMode(GameMode.ADVENTURE);
 			if (!ownsPlayerState(player, membership, GameState.LOBBYING, round)) return;
-			if (player.getGameMode() != GameMode.ADVENTURE) throw new IllegalStateException("Game mode transition cancelled.");
+			if (player.getGameMode() != GameMode.ADVENTURE) throw new IllegalStateException("Oyun modu geçişi iptal edildi.");
 			for (Player viewer : Bukkit.getOnlinePlayers()) viewer.showPlayer(plugin, player);
 			spectators.remove(id);
 			game.joinPlayer(id);
@@ -704,6 +802,10 @@ public class PbLobby {
 			if (hasMembership(id, membership)) removePlayer(player, true);
 			throw e;
 		}
+	}
+
+	void reconcileCountdown() {
+		if (!arenas.isEmpty() && !usesServerTuning()) maybeCountdown();
 	}
 
 	private void maybeCountdown() {
@@ -762,9 +864,9 @@ public class PbLobby {
 
 	private void createGameBoard() {
 		board = new GameBoard(7);
-		board.setTitle(Message.UI_WAIT_FOR_PLAYERS);
+		board.setTitle(Presentation.BRAND);
 		board.setLine(6, Message.UI_PLAYERS);
-		board.setLine(5, game.size() + "/" + getRules().rosterLimit());
+		board.setLine(5, game.size() + "/" + getRules().rosterLimit() + " · İzleyici " + spectators.size());
 		board.setLine(3, Message.UI_LOBBY);
 		board.setLine(2, name);
 	}
@@ -774,17 +876,18 @@ public class PbLobby {
 	 */
 	private void updateLobbyBoard() {
 		if (session != null) {
-			board.setTitle(session.progress());
+			board.setLine(4, session.progress());
 			board.setLine(1, session.paused ? "Duraklatıldı" : session.waiting ? "Kadro bekleniyor"
 					: "Ara " + session.intermissionLeft + " sn");
 		} else if (!countdown.isRunning()) {
-			board.setLine(1, getRules().mode().name());
-			board.setTitle(Message.UI_WAIT_FOR_PLAYERS);
+			board.setLine(4, Message.UI_WAIT_FOR_PLAYERS);
+			board.setLine(1, Presentation.mode(getRules().mode()));
+			board.setTitle(Presentation.BRAND);
 		} else {
-			board.setTitle(Message.UI_COUNTDOWN.format(countdown.getSecondsLeft()));
-			board.setLine(1, getRules().mode().name());
+			board.setLine(4, Message.UI_COUNTDOWN.format(countdown.getSecondsLeft()));
+			board.setLine(1, Presentation.mode(getRules().mode()));
 		}
-		board.setLine(5, game.size() + "/" + getRules().rosterLimit());
+		board.setLine(5, game.size() + "/" + getRules().rosterLimit() + " · İzleyici " + spectators.size());
 	}
 
 	public void toYml(ConfigurationSection parentSection) {
@@ -796,6 +899,7 @@ public class PbLobby {
 		}
 		List<String> arenaNames = arenas.stream().map(PbArena::getName).collect(Collectors.toList());
 		section.set("arenas", arenaNames);
+		savedProfiles.forEach((slot, profile) -> profile.write(section.createSection("profiles." + slot)));
 		if (rules != null) {
 			ConfigurationSection roundSection = section.createSection("round");
 			rules.write(roundSection);
@@ -833,11 +937,24 @@ public class PbLobby {
 						sessionSection.getString("team-policy", "PRESERVE").toUpperCase(Locale.ROOT)));
 			}
 
+			for (int slot = 1; slot <= 3; slot++) {
+				String path = "profiles." + slot;
+				if (!section.contains(path)) continue;
+				try {
+					lobby.savedProfiles.put(slot, LobbyProfile.read(section.getConfigurationSection(path)));
+				} catch (IllegalArgumentException e) {
+					plugin.getLogger().warning(name + ": Profil " + slot + " atlandı: " + e.getMessage());
+				}
+			}
 			if (section.contains("exit")) {
 				lobby.exitSpawn = LocationUtil.cleanSpawn(ConfigUtil.spawnFromYmlString(section.getString("exit")));
 			}
 			List<String> arenaNames = section.getStringList("arenas");
-			lobbyHandler.linkLoadedArenas(lobby, arenaNames.stream().map(arenaHandler::getArena).collect(Collectors.toList()));
+			for (String arenaName : arenaNames) {
+				PbArena arena = arenaHandler.getArena(arenaName);
+				if (arena == null) plugin.getLogger().warning(name + ": Kayıtlı arena bulunamadı: " + arenaName);
+				else lobbyHandler.linkLoadedArenas(lobby, List.of(arena));
+			}
 
 			lobby.updateLobbyBoard();
 			plugin.getLogger().info(String.format("  %s loaded", name));

@@ -1,14 +1,6 @@
 package me.gorgeousone.paintball.game;
 
-import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.arena.PbArena;
-import me.gorgeousone.paintball.util.ItemUtil;
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
-import org.bukkit.Material;
-import org.bukkit.entity.Player;
-import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.ItemStack;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -65,29 +57,4 @@ public class MapVoting {
 		return tiedArenas.get(rng.nextInt(tiedArenas.size()));
 	}
 	
-	public static void openMapVoteUI(Player player, List<PbArena> arenas, int oldArenaIdx) {
-		int rows = Math.max(1, (int) Math.ceil(arenas.size() / 9f));
-		Inventory mapVoter = Bukkit.createInventory(null, rows * 9, Message.UI_VOTE_MAP);
-		int slot = 0;
-		
-		for (PbArena map : arenas) {
-			ItemStack mapVoteItem = new ItemStack(Material.WHITE_TERRACOTTA);
-			ItemUtil.nameItem(mapVoteItem, ChatColor.WHITE + map.getSpacedName());
-			mapVoter.setItem(slot, mapVoteItem);
-			++slot;
-		}
-		if (oldArenaIdx != -1) {
-			ItemUtil.addMagicGlow(mapVoter.getItem(oldArenaIdx));
-		}
-		player.openInventory(mapVoter);
-	}
-	
-	public static void toggleMapVote(Inventory mapVoter, int newArenaIdx, int oldArenaIdx) {
-		if (oldArenaIdx != -1) {
-			ItemUtil.removeMagicGlow(mapVoter.getItem(oldArenaIdx));
-		}
-		if (newArenaIdx != oldArenaIdx) {
-			ItemUtil.addMagicGlow(mapVoter.getItem(newArenaIdx));
-		}
-	}
 }

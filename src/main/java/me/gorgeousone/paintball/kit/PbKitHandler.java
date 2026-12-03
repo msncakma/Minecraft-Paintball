@@ -3,11 +3,7 @@ package me.gorgeousone.paintball.kit;
 import me.gorgeousone.paintball.ConfigSettings;
 import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.util.ItemUtil;
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
-import org.bukkit.Sound;
-import org.bukkit.entity.Player;
-import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -23,7 +19,6 @@ import java.util.UUID;
  */
 public class PbKitHandler {
 	
-	private static final int KITS_START_SLOT = 12;
 	private static Map<KitType, AbstractKit> KITS;
 	private static ItemStack WATER_BOMBS;
 	
@@ -89,44 +84,4 @@ public class PbKitHandler {
 		return waterBombs;
 	}
 	
-	public void openKitSelectUI(Player player) {
-		Inventory selector = Bukkit.createInventory(null, 3 * 9, Message.UI_KIT_SELECT);
-		int itemSlot = KITS_START_SLOT;
-		
-		for (KitType kitType : KitType.values()) {
-			ItemStack gunItem = kitType.getGun();
-			selector.setItem(itemSlot, gunItem);
-			++itemSlot;
-		}
-		highlightKit(selector, null, getKitType(player.getUniqueId()));
-		player.openInventory(selector);
-	}
-	
-	public boolean onSelectKit(Player player, Inventory inv, int slot) {
-		int kitIndex = slot - KITS_START_SLOT;
-		
-		if (kitIndex < 0 || kitIndex >= KitType.values().length) {
-			return false;
-		}
-		UUID playerId = player.getUniqueId();
-		KitType oldKitType = getKitType(playerId);
-		KitType newKitType = KitType.values()[kitIndex];
-		player.playSound(player.getEyeLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 2f);
-		
-		if (newKitType == oldKitType) {
-			return false;
-		}
-		setKit(playerId, newKitType);
-		highlightKit(inv, oldKitType, newKitType);
-		return true;
-	}
-	
-	private static void highlightKit(Inventory inv, KitType oldKit, KitType newKit) {
-		if (oldKit != null) {
-			int oldSlot = KITS_START_SLOT + oldKit.ordinal();
-			ItemUtil.removeMagicGlow(inv.getItem(oldSlot));
-		}
-		int newSlot = KITS_START_SLOT + newKit.ordinal();
-		ItemUtil.addMagicGlow(inv.getItem(newSlot));
-	}
 }

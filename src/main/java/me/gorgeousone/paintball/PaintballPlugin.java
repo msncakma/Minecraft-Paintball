@@ -20,6 +20,13 @@ import me.gorgeousone.paintball.command.game.GameLeaveCommand;
 import me.gorgeousone.paintball.command.game.GameStartCommand;
 import me.gorgeousone.paintball.command.game.PlayerStatsCommand;
 import me.gorgeousone.paintball.command.game.SessionCommand;
+import me.gorgeousone.paintball.command.game.MenuCommand;
+import me.gorgeousone.paintball.menu.PaintballMenus;
+import me.gorgeousone.paintball.papi.PresentationSnapshots;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
+import java.util.List;
+import java.util.Map;
 import me.gorgeousone.paintball.command.lobby.ListLobbiesCommand;
 import me.gorgeousone.paintball.command.lobby.LobbyCreateCommand;
 import me.gorgeousone.paintball.command.lobby.LobbyDeleteCommand;
@@ -60,6 +67,10 @@ public final class PaintballPlugin extends JavaPlugin {
 	private PbKitHandler kitHandler;
 	private PbArenaHandler arenaHandler;
 	private CommandTrigger commandTrigger;
+	private PaintballMenus menus;
+	private PresentationSnapshots snapshots;
+	private Runnable unhookPapi = () -> {};
+	private long tuningRevision;
 
 	@Override
 	public void onEnable() {
@@ -77,6 +88,12 @@ public final class PaintballPlugin extends JavaPlugin {
 		ConfigSettings.loadSchemFolder(this, getConfig());
 
 		loadBackup();
+		ConfigSettings.BUKKIT_SIDEBAR = getConfig().getBoolean("presentation.bukkit-sidebar", true);
+		menus = new PaintballMenus(this, lobbyHandler, arenaHandler, kitHandler);
+		lobbyHandler.setMenus(menus);
+		snapshots = new PresentationSnapshots(this, lobbyHandler);
+		getServer().getScheduler().runTaskTimer(this, snapshots::refresh, 0, 5);
+		getLogger().warning("Takım arkadaşı parlaması kapalı: bu pakette doğrulanmış ve sabit sürümlü alıcıya özel paket adaptörü yok.");
 		registerCommands();
 		registerListeners();
 		hookPapi();
@@ -84,19 +101,67 @@ public final class PaintballPlugin extends JavaPlugin {
 	
 	@Override
 	public void onDisable() {
+		if (menus != null) menus.closeMenus();
+		unhookPapi.run();
+		if (snapshots != null) snapshots.clear();
 		if (lobbyHandler != null) lobbyHandler.closeLobbies();
 	}
 	
 	public void reload() {
+		lobbyHandler.assertTuningIdle();
+		int previousMinimum = ConfigSettings.MIN_PLAYERS;
 		loadConfigSettings();
 		loadLanguage();
-		kitHandler.updateConfigKitVals();
-		lobbyHandler.updateLobbyUis();
 		KitType.updateLanguage();
 		KitType.updateItems();
 		TeamType.updateItems();
+		applyServerTuning(previousMinimum);
 	}
 	
+	public void restoreTuning(List<String> paths) {
+		YamlConfiguration defaults = ConfigUtil.loadDefaultConfig("config", this);
+		Map<String, Object> values = new java.util.HashMap<>();
+		for (String path : paths) values.put(path, defaults.get(path));
+		saveTuning(values);
+	}
+
+	public void saveTuning(Map<String, ?> values) {
+		lobbyHandler.assertTuningIdle();
+		YamlConfiguration candidate = new YamlConfiguration();
+		String previous = getConfig().saveToString();
+		try {
+			candidate.loadFromString(previous);
+		} catch (InvalidConfigurationException e) {
+			throw new IllegalStateException("Genel ayarlar okunamadı.", e);
+		}
+		values.forEach(candidate::set);
+		if ((values.containsKey("game.min-players") || values.containsKey("game.max-players"))
+				&& ConfigSettings.clamp(candidate.getInt("game.min-players"), 2, 24)
+				> ConfigSettings.clamp(candidate.getInt("game.max-players"), 2, 24)) {
+			throw new IllegalArgumentException("En az oyuncu sayısı varsayılan kapasiteyi aşamaz.");
+		}
+		int previousMinimum = ConfigSettings.MIN_PLAYERS;
+		ConfigUtil.saveAtomically(candidate.saveToString(), "config", this);
+		reloadConfig();
+		ConfigSettings.loadSettings(getConfig());
+		applyServerTuning(previousMinimum);
+	}
+
+	private void applyServerTuning(int previousMinimum) {
+		kitHandler.updateConfigKitVals();
+		if (ConfigSettings.MIN_PLAYERS < previousMinimum) lobbyHandler.reconcileLobbyCountdowns();
+		lobbyHandler.updateLobbyUis();
+		tuningRevision++;
+	}
+
+	public long getTuningRevision() {
+		return tuningRevision;
+	}
+
+	public void refreshPresentationStats(java.util.UUID id) {
+		if (snapshots != null) snapshots.refreshStats(id);
+	}
+
 	/**
 	 * Configure materials and sounds depending on legacy or aquatic MC version
 	 */
@@ -107,9 +172,24 @@ public final class PaintballPlugin extends JavaPlugin {
 	}
 	
 	private void registerCommands() {
-		ParentCommand pbCmd = new ParentCommand("paintball");
+		ParentCommand pbCmd = new ParentCommand("paintball") {
+			@Override public void onCommand(org.bukkit.command.CommandSender sender, String[] args) {
+				if (sender instanceof Player && (args.length == 0 || (args.length == 1
+						&& List.of("help", "yardım", "yardim").contains(args[0])))) {
+					try {
+						if (args.length == 0) menus.openPlayer((Player) sender);
+						else menus.openHelp((Player) sender);
+					} catch (IllegalStateException e) {
+						me.gorgeousone.paintball.menu.Presentation.send(sender, e.getMessage());
+					}
+					return;
+				}
+				super.onCommand(sender, args);
+			}
+		};
 		pbCmd.setPlayerRequired(false);
 		pbCmd.addAlias("pb");
+		pbCmd.addAlias("boyatopu");
 		
 		ParentCommand arenaCmd = new ParentCommand("arena");
 		arenaCmd.setPermission("paintball.configure");
@@ -146,6 +226,7 @@ public final class PaintballPlugin extends JavaPlugin {
 		pbCmd.addChild(arenaCmd);
 		pbCmd.addChild(lobbyCmd);
 		pbCmd.addChild(listCmd);
+		pbCmd.addChild(new MenuCommand(menus));
 		pbCmd.addChild(new GameJoinCommand(lobbyHandler));
 		pbCmd.addChild(new GameStartCommand(lobbyHandler));
 		pbCmd.addChild(new SessionCommand(lobbyHandler));
@@ -164,9 +245,11 @@ public final class PaintballPlugin extends JavaPlugin {
 		PluginManager manager = Bukkit.getPluginManager();
 		manager.registerEvents(new PlayerListener(this, lobbyHandler, kitHandler), this);
 		manager.registerEvents(new ItemUseListener(lobbyHandler), this);
-		manager.registerEvents(new InventoryListener(lobbyHandler, kitHandler), this);
+		manager.registerEvents(new InventoryListener(lobbyHandler), this);
 		manager.registerEvents(new MovementListener(lobbyHandler), this);
-		manager.registerEvents(new ChatListener(lobbyHandler), this);
+		boolean externalChat = getConfig().getBoolean("presentation.external-chat")
+				|| manager.isPluginEnabled("msnChat");
+		if (!externalChat) manager.registerEvents(new ChatListener(snapshots), this);
 		
 		manager.registerEvents(new ProjectileListener(this, lobbyHandler), this);
 		manager.registerEvents(new SkellyInteractListener(lobbyHandler), this);
@@ -206,10 +289,15 @@ public final class PaintballPlugin extends JavaPlugin {
 
 	private void hookPapi() {
 		if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null) {
-			new GameStatsExpansion(this).register();
-			getLogger().info("PlaceholderAPI detected and placeholders registered.");
+			GameStatsExpansion expansion = new GameStatsExpansion(this, snapshots);
+			if (expansion.register()) {
+				unhookPapi = expansion::unregister;
+				getLogger().info("PlaceholderAPI için Paintball alanları eklendi.");
+			} else {
+				getLogger().warning("PlaceholderAPI Paintball alanları kaydedilemedi.");
+			}
 		} else {
-			getLogger().warning("PlaceholderAPI not found. Placeholders will not be available.");
+			getLogger().warning("PlaceholderAPI bulunamadı. Paintball alanları devre dışı.");
 		}
 	}
 }

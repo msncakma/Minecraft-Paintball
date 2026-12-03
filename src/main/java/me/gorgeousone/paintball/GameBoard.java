@@ -48,7 +48,7 @@ public class GameBoard {
 	}
 	
 	public void addPlayer(Player player) {
-		if (previousBoards.putIfAbsent(player.getUniqueId(), player.getScoreboard()) == null) {
+		if (ConfigSettings.BUKKIT_SIDEBAR && previousBoards.putIfAbsent(player.getUniqueId(), player.getScoreboard()) == null) {
 			player.setScoreboard(board);
 		}
 	}

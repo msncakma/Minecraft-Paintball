@@ -50,7 +50,7 @@ public class LobbyLinkArenaCommand extends ArgCommand {
 			try {
 				lobbyHandler.linkArena(lobby, arena);
 				Message.LOBBY_ARENA_LINK.send(sender, arenaName, lobbyName);
-			} catch (IllegalArgumentException e) {
+			} catch (IllegalArgumentException | IllegalStateException e) {
 				sender.sendMessage(e.getMessage());
 			}
 		}

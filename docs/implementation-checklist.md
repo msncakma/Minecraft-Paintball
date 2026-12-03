@@ -24,11 +24,22 @@ Worker testleri, önceki turun mermi ve yeniden doğuş çağrılarının elenme
 
 ## Menü ve sunum
 
-- [ ] Yetki ve güncel durum kontrolü yapan sandık tipi yönetim menüsü ekle. Ayar profili, mod, kadro, süre, skor, kit, arena ve oturum işlemlerini kapsa. Yönetim ve oyuncu menülerini `InventoryHolder` ile tanı ve sayı tuşu, sürükleme, shift-click yollarını test et.
-- [ ] Türkçe oyuncu menüsü ve yardım, katılım, kit, oylama, istatistik ve izleyici durumunu ortak metinlerden sun.
-- [ ] TAB ile liste adı/takım sahipliğini, PAPI ile sidebar verisini ve msnChat ile tek sohbet biçimlendirme sahibini doğrula. İzleyiciyi aktif oyunculara gizle. Parlamayı canlı takım arkadaşlarının bakış açısıyla sınırla ve FFA'da kapat.
+- [x] Yetki ve güncel durum kontrolü yapan sandık tipi yönetim menüsü ekle. Ayar profili, mod, kadro, süre, skor, kit, arena ve oturum işlemlerini kapsa. Yönetim ve oyuncu menülerini `InventoryHolder` ile tanı ve sayı tuşu, sürükleme, shift-click yollarını test et.
+- [x] Türkçe oyuncu menüsü ve yardım, katılım, kit, oylama, istatistik ve izleyici durumunu ortak metinlerden sun.
+- [x] TAB listesi ve sidebar için ana iş parçacığı görüntüsü ile PAPI alanları ekle. msnChat için sohbet sahipliği seçimini ve izole TAB örneğini belgele. İzleyiciyi mevcut Bukkit gizleme yoluyla koru.
+- [x] Stage 3 incelemesinde rotasyonu tıklama başına yeni kopyayla kaydet. Kayıt hatasında lobi oluşturmayı ve giriş/çıkış değişikliklerini geri al. Genel minimum düşünce uygun boşta lobilerde tek geri sayım başlat. Menü ve komut yetkilerini işlem türüne göre uygula.
+- [x] Bozuk profil yuvasını günlükle ve atla. Etkin sayısal ayarları göster. Takımlı tek tur için rastgele başlangıç sun. Sunum görüntülerini UUID ile yayımla.
+- [ ] TAB ve msnChat birlikteyken gerçek istemci liste adı, takım rengi, pano sahipliği ve izleyici gizliliğini doğrula.
+- [ ] Hedef sunucu ve paket bağımlılığı sabitlenince yalnız takım arkadaşına parlamayı uygula. Mevcut paket başlangıç uyarısıyla parlamayı kapalı tutar.
+
+Stage 2 düzeltmeleri kapsamında profil kaydından sonra yeterli kadronun otomatik geri sayımı yeniden başlar. Lobi yüklemede bulunamayan arena kaydı uyarıyla atlanır. Etkin seride lobi rotasyon bağlantıları kilitlenir. Konsoldan oyuncu adı olmadan oyuncu katılımı istenirse Türkçe kullanım mesajı verilir. Eski PAPI kit vuruşu anahtarı artık vuruş değerini döndürür.
+
+Statik kontroller, mock kapsamı ve açık istemci senaryoları [Stage 3 notlarında](stage3-sunum.md).
+
 
 ## Kalıcılık ve geçiş
+
+- [ ] MariaDB aşamasında tur sonu istatistik YAML yazımlarını, görüntü toplamlarının ilk yayın ve tur sonu okumalarını, komut ve menü istatistik okumalarını ana sunucu iş parçacığından taşı.
 
 - [ ] Sürümlü MariaDB şeması ve raporlama görünümleri ekle. Oyuncu UUID, oturum, tur, katılım, olay ve sonuçlara sabit benzersiz anahtarlar ver. Sınırlı yazma kuyruğunu, yerel yazım günlüğünü ve yeniden oynatmayı kesinti altında test et.
 - [ ] Mevcut istatistik YAML dosyalarını yedekleyip doğrula. UUID ve içerik kimliğiyle tekrarlı içe alımı önle, çelişen kopyaları raporla ve tarihsel toplamları kaynağın ayrıntı düzeyinde sakla. Komut ve PAPI'yi aynı istatistik görünümüne bağla.

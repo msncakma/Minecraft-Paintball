@@ -7,7 +7,7 @@ game:
     water-bombs: 3
 chat-prefix:
     alive: "%team-color%<%player%>&r"
-    dead: "&7Dead %team-color%<%player%>&r"
+    dead: "&7Elendi %team-color%<%player%>&r"
 kit-settings:
     rifle:
         bullet-dmg: 3
@@ -29,3 +29,7 @@ command-triggers:
     game-end-commands: []
     player-win-commands: []
     player-lose-commands: []
+presentation:
+    # Restart the isolated development server after changing ownership.
+    bukkit-sidebar: true
+    external-chat: false

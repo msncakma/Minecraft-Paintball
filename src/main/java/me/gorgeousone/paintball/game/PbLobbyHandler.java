@@ -5,6 +5,7 @@ import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.arena.PbArena;
 import me.gorgeousone.paintball.arena.PbArenaHandler;
 import me.gorgeousone.paintball.kit.PbKitHandler;
+import me.gorgeousone.paintball.menu.PaintballMenus;
 import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.util.ConfigUtil;
 import me.gorgeousone.paintball.util.ItemUtil;
@@ -31,7 +32,8 @@ import java.util.logging.Logger;
 public class PbLobbyHandler {
 	
 	private final JavaPlugin plugin;
-	private final YamlConfiguration backupConfig;
+	private YamlConfiguration backupConfig;
+	private PaintballMenus menus;
 	private final PbKitHandler kitHandler;
 	private final CommandTrigger commandTrigger;
 	private final Map<String, PbLobby> lobbies;
@@ -45,8 +47,30 @@ public class PbLobbyHandler {
 		this.lobbies = new HashMap<>();
 	}
 	
+	public void setMenus(PaintballMenus menus) {
+		this.menus = menus;
+	}
+
+	void openKit(Player player, PbLobby lobby) {
+		if (menus != null) menus.openKit(player, lobby);
+	}
+
+	void openVote(Player player, PbLobby lobby) {
+		if (menus != null) menus.openVote(player, lobby, 0);
+	}
+
+	public void assertTuningIdle() {
+		if (closing || lobbies.values().stream().anyMatch(PbLobby::usesServerTuning)) {
+			throw new IllegalStateException("Genel ayar için geri sayımların, turların ve oturumların bitmesini bekle.");
+		}
+	}
+
 	public void updateLobbyUis() {
 		lobbies.values().forEach(PbLobby::updateUi);
+	}
+
+	public void reconcileLobbyCountdowns() {
+		lobbies.values().forEach(PbLobby::reconcileCountdown);
 	}
 	
 	public PbLobby createLobby(String name, Location spawn) {
@@ -54,8 +78,8 @@ public class PbLobbyHandler {
 			throw new IllegalArgumentException(Message.LOBBY_EXISTS.format(name));
 		}
 		PbLobby lobby = new PbLobby(name, spawn, plugin, this, kitHandler, commandTrigger);
-		lobbies.put(lobby.getName(), lobby);
 		saveLobby(lobby);
+		lobbies.put(lobby.getName(), lobby);
 		return lobby;
 	}
 	
@@ -129,8 +153,12 @@ public class PbLobbyHandler {
 	}
 
 	public void linkArena(PbLobby lobby, PbArena arena) {
-		link(lobby, arena);
-		saveLobby(lobby);
+		List<PbArena> rotation = lobby.getArenas();
+		if (rotation.contains(arena)) {
+			throw new IllegalArgumentException(Message.ARENA_ALREADY_LINKED.format(arena.getName(), lobby.getName()));
+		}
+		rotation.add(arena);
+		replaceRotation(lobby, rotation);
 	}
 
 	private void link(PbLobby lobby, PbArena arena) {
@@ -152,14 +180,30 @@ public class PbLobbyHandler {
 	}
 	
 	public void saveLobby(PbLobby lobby) {
-		if (!backupConfig.contains("lobbies")) {
-			backupConfig.createSection("lobbies");
+		YamlConfiguration candidate = new YamlConfiguration();
+		try {
+			candidate.loadFromString(backupConfig.saveToString());
+		} catch (org.bukkit.configuration.InvalidConfigurationException e) {
+			throw new IllegalStateException("Lobi ayarları okunamadı.", e);
 		}
-		ConfigurationSection lobbiesSection = backupConfig.getConfigurationSection("lobbies");
-		lobby.toYml(lobbiesSection);
-		ConfigUtil.saveConfig(backupConfig, "lobbies", plugin);
+		ConfigurationSection section = candidate.getConfigurationSection("lobbies");
+		if (section == null) section = candidate.createSection("lobbies");
+		lobby.toYml(section);
+		ConfigUtil.saveAtomically(candidate.saveToString(), "lobbies", plugin);
+		backupConfig = candidate;
 	}
-	
+
+	public boolean availableFor(PbLobby lobby, PbArena arena) {
+		return lobbies.values().stream().noneMatch(other -> other != lobby && other.getArenas().contains(arena));
+	}
+
+	public void replaceRotation(PbLobby lobby, List<PbArena> rotation) {
+		if (rotation.stream().anyMatch(arena -> !availableFor(lobby, arena))) {
+			throw new IllegalArgumentException("Arena başka bir lobiye bağlı.");
+		}
+		lobby.replaceRotation(rotation);
+	}
+
 	public void loadLobbies(PbArenaHandler arenaHandler) {
 		Logger logger = plugin.getLogger();
 		logger.info("Loading lobbies:");
@@ -185,7 +229,7 @@ public class PbLobbyHandler {
 		if (!ItemUtil.hasPlayerBackup(player, plugin)) return false;
 		boolean restored = inPlace ? ItemUtil.restorePlayerInPlace(player, plugin)
 				: ItemUtil.loadPlayerBackup(player, plugin, true);
-		if (restored) player.sendMessage("Your Paintball backup was restored.");
+		if (restored) player.sendMessage("Paintball envanter yedeğin geri yüklendi.");
 		return true;
 	}
 

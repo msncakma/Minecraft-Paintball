@@ -13,6 +13,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -56,6 +60,28 @@ public final class ConfigUtil {
 		}
 	}
 	
+	public static void saveAtomically(String yaml, String name, JavaPlugin plugin) {
+		Path dest = plugin.getDataFolder().toPath().resolve(name + ".yml");
+		Path temporary = null;
+		try {
+			Files.createDirectories(dest.getParent());
+			temporary = Files.createTempFile(dest.getParent(), name, ".tmp");
+			Files.writeString(temporary, yaml, StandardCharsets.UTF_8);
+			Files.move(temporary, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+		} catch (IOException e) {
+			plugin.getLogger().log(java.util.logging.Level.WARNING, "Could not save " + name + ".yml", e);
+			throw new IllegalStateException("Ayarlar diske kaydedilemedi.");
+		} finally {
+			if (temporary != null) {
+				try {
+					Files.deleteIfExists(temporary);
+				} catch (IOException e) {
+					plugin.getLogger().log(java.util.logging.Level.WARNING, "Could not remove " + temporary, e);
+				}
+			}
+		}
+	}
+
 	public static File matchFirstFile(String partialName, String folderPath, JavaPlugin plugin) {
 		File folder = new File(plugin.getDataFolder() + "/" + folderPath);
 		

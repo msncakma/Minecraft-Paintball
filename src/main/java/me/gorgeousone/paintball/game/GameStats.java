@@ -138,5 +138,8 @@ public class GameStats {
 			statsConfig.set(key, statsConfig.getInt(key) + statsToAdd.get(key));
 		}
 		ConfigUtil.saveConfig(statsConfig, filePath, plugin);
+		if (plugin instanceof me.gorgeousone.paintball.PaintballPlugin) {
+			((me.gorgeousone.paintball.PaintballPlugin) plugin).refreshPresentationStats(playerId);
+		}
 	}
 }

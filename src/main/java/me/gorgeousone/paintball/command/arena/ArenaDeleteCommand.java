@@ -43,7 +43,7 @@ public class ArenaDeleteCommand extends ArgCommand {
 			}
 			arenaHandler.removeArena(arenaName);
 			Message.ARENA_REMOVE.send(sender, arenaName);
-		} catch (IllegalArgumentException e) {
+		} catch (IllegalArgumentException | IllegalStateException e) {
 			sender.sendMessage(e.getMessage());
 		}
 	}

@@ -1,0 +1,25 @@
+# İzole geliştirme sunucusu için örnek. İlgili bölümleri TAB yapılandırmasına aktar.
+# Paintball config.yml: presentation.bukkit-sidebar: false
+tablist-name-formatting:
+  enabled: true
+  disable-condition: ''
+scoreboard-teams:
+  enabled: false
+global-playerlist:
+  enabled: false
+layout:
+  enabled: false
+scoreboard:
+  enabled: true
+  scoreboards:
+    paintball:
+      display-condition: '%paintball_active%=true'
+      title: '&6&lZurnaCraft &8· &fPaintball'
+      lines:
+        - '&7Lobi &f%paintball_lobby%'
+        - '&7Mod &f%paintball_mode%'
+        - '&7Rol &f%paintball_role% %paintball_team%'
+        - '&7Tur &f%paintball_round_state% %paintball_seconds%'
+        - '&7Arena &f%paintball_arena%'
+        - '&7Katılımcı &f%paintball_participants% &8· &7İzleyici &f%paintball_spectators%'
+        - '&7Oturum &f%paintball_session%'

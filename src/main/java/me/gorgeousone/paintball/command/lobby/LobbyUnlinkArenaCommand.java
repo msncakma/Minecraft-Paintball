@@ -50,7 +50,7 @@ public class LobbyUnlinkArenaCommand extends ArgCommand {
 			try {
 				lobby.unlinkArena(arena);
 				Message.LOBBY_ARENA_DETACH.send(sender, arenaName, lobbyName);
-			} catch (IllegalArgumentException e) {
+			} catch (IllegalArgumentException | IllegalStateException e) {
 				sender.sendMessage(e.getMessage());
 			}
 		}

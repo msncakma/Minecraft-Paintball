@@ -13,6 +13,7 @@ import java.util.logging.Logger;
 public class ConfigSettings {
 	
 	public static String SCHEM_FOLDER;
+	public static boolean BUKKIT_SIDEBAR = true;
 	public static int COUNTDOWN_SECS;
 	public static int MIN_PLAYERS;
 	public static int MAX_PLAYERS;

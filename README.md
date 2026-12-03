@@ -11,6 +11,14 @@ https://www.spigotmc.org/resources/minecraft-paintball.109438/
 
 ## ZurnaCraft fork
 
+### Oyuncu ve yönetim menüleri
+
+- `/pb`, `/pb menu` ve `/pb menü` oyuncu sandığını açar. Türkçe kök takma adı `/boyatopu`. `/pb yardım` oyun modlarını ve geç izlemeyi açıklar. Katılım için önce lobinin dünyasına git. Arena oyu tek turda, arena rotasyonu ise seride kullanılır.
+- `/pb menü yönetim` veya `/pb menu admin` lobi seçimini açar. `paintball.configure` tur, kadro, rotasyon, profiller ve genel ayarlar içindir. `paintball.moderator` tek tur/seri başlatma, durum, duraklatma, devam ve durdurma içindir. `/pb session configure` için `paintball.configure` yeterlidir. Takımlı modlarda yönetim menüsündeki **Tek tur başlat · Rastgele takımlar** seçeneği kadroyu yalnız o tur için karıştırır.
+- Sayısal kutular oyunda kullanılan sınırlandırılmış değeri gösterir. **Sol tık artırır**, **sağ tık azaltır**. Takımlı modlarda 1v1, 2v2 ve 3v3 hazır düğmeleri vardır. Takım başına 0 esnek kadro, 1–64 tam NvN kadrodur. FFA takım boyutu 0 kullanır. Tam kadro büyütülürken kapasite gerekiyorsa yukarı çıkar. Arena rotasyonunda bağlı arenayı sol tıkla bir sıra öne al, sağ tıkla çıkarma onayını aç.
+- Üç lobi profili tur ve oturum ayarlarını saklar. Dolu yuva sol tıkla uygulanır, sağ tıkla üzerine yazılır. Bozuk yuva günlükte belirtilir ve boş olarak açılır. Varsayılanları yükleme arena bağlarını ve kayıtlı yuvaları korur. Genel ve silah ayarları her lobi için ortak varsayılanlardır. Genel ayarlar veya `/pb reload` uygulanmadan önce bütün geri sayımların, turların ve oturumların bitmesi gerekir. Genel minimum düşerse bağlı arenası ve yeterli kadrosu olan boşta lobiler geri sayıma girer. Dosyadan yeniden okuma, ayarları ve dil dosyasını kapsar. Lobi ve arena kayıtları açılışta okunur.
+- Geliştirme TAB örneği, PAPI anahtarları, msnChat sahipliği ve istemcide doğrulanacak davranışlar [Stage 3 sunum notlarında](docs/stage3-sunum.md).
+
 ### Modes and rounds
 
 | Mode | Rules | Result at the time limit |
@@ -28,7 +36,7 @@ Run `/pb arena add-spawn <arena> <ember|ice|neutral>` at each spawn point with `
 - `/pb start [lobby]` starts one round using the configured profile and the lobby's arena vote. `--random` overrides its team policy for that round. When an ordinary round ends, late spectators exit and get their original inventory back. Participants return to the lobby.
 - `/pb session start <lobby>` starts an explicit series. Each new round follows the lobby's linked arena order, wraps at the end, and skips unavailable or incompatible arenas. If none is usable, the series ends. Late joins with room spectate until the round boundary. The series keeps each member's original inventory snapshot across rounds.
 - `/pb session pause|resume|stop|status <lobby>` controls or inspects the session. Pause suspends combat, the round clock and continuation into the next round. The result display and arena cleanup can finish while paused. Stop cancels active work and returns session members to the lobby. The same stop command can stop an ordinary round. A session waits at the lobby if too few players remain and continues when enough join. Use `/pb leave` to exit Paintball and restore your inventory.
-- `/pb session configure <lobby> <elimination|tdm|dm> <team-size> <capacity> <score> <seconds> <respawn-seconds> <protection-seconds> <rounds> <intermission-seconds> <preserve|shuffle|balanced>` updates an idle lobby. Session commands use `paintball.moderator`. Configuration additionally uses `paintball.configure`.
+- `/pb session configure <lobby> <elimination|tdm|dm> <team-size> <capacity> <score> <seconds> <respawn-seconds> <protection-seconds> <rounds> <intermission-seconds> <preserve|shuffle|balanced>` updates an idle lobby. Profile configuration requires `paintball.configure`. Round and session lifecycle commands and session status require `paintball.moderator`.
 
 A team size of `0` gives a flexible roster and is required in DM. Set `1`, `2`, `3` or another positive N for exactly N players per team. Capacity is 2–128 and must cover the whole exact roster. Flexible rosters use the server minimum, bounded by their capacity. The score range is 1–1000, the round time is 1–3600 seconds, the respawn delay is 1–30 seconds, and protection is 0–10 seconds. A session supports 1–50 rounds and a 0–300 second intermission after the round result display. `preserve` keeps previous teams and honors queued preferences where space permits. `shuffle` redraws teams each round. `balanced` distributes players by session standings in alternating pairs. Standalone elimination remains the default when a lobby has no profile.
 

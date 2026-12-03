@@ -6,6 +6,8 @@ import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.ConfigSettings;
 import me.gorgeousone.paintball.arena.PbArena;
 import me.gorgeousone.paintball.command.game.GameLeaveCommand;
+import me.gorgeousone.paintball.command.lobby.LobbySetExitCommand;
+import me.gorgeousone.paintball.command.lobby.LobbySetSpawnCommand;
 import me.gorgeousone.paintball.event.PlayerListener;
 import me.gorgeousone.paintball.event.ProjectileListener;
 import me.gorgeousone.paintball.kit.AbstractKit;
@@ -381,6 +383,28 @@ public class LifecycleReviewTest {
 			verify(arena, never()).reserve();
 			verify(f.boards.constructed().get(0), never()).removePlayer(f.player);
 			assertTrue(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void savedProfileRestartsEligibleCountdownAndRollsBackWhenWriteFails() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player second = f.opponent();
+			f.lobby.joinPlayer(f.player);
+			f.lobby.joinPlayer(second);
+			Runnable oldCountdown = f.lobbyTask.get();
+			assertNotNull(oldCountdown);
+			RoundRules rules = new RoundRules(RoundRules.Mode.TDM, 1, 8, 5, 30, 1, 2);
+			f.lobby.configure(rules, SessionSettings.DEFAULT);
+			assertNotSame(oldCountdown, f.lobbyTask.get());
+			assertTrue(f.lobby.usesServerTuning());
+			f.lobby.saveProfile(1);
+			assertSame(rules, f.lobby.savedProfile(1).round);
+			f.config.when(() -> ConfigUtil.saveAtomically(anyString(), eq("lobbies"), eq(f.plugin)))
+					.thenThrow(new IllegalStateException("test disk failure"));
+			assertThrows(IllegalStateException.class, () -> f.lobby.configure(null, SessionSettings.DEFAULT));
+			assertSame(rules, f.lobby.getRules());
+			assertTrue(f.lobby.usesServerTuning());
 		}
 	}
 
@@ -767,6 +791,121 @@ public class LifecycleReviewTest {
 			assertEquals(f.lobby.getJoinSpawn(), f.position.get());
 			verifyNoInteractions(f.inventory);
 			verifyNoInteractions(f.commandTrigger);
+		}
+	}
+
+	@Test
+	public void failedLobbyWritesPreserveDiskAndMemoryAndCanBeRetried() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.config.when(() -> ConfigUtil.saveAtomically(anyString(), eq("lobbies"), eq(f.plugin))).thenCallRealMethod();
+			f.config.when(() -> ConfigUtil.spawnToYmlString(any(), anyBoolean())).thenCallRealMethod();
+			f.handler.saveLobby(f.lobby);
+			var disk = new File(directory.getRoot(), "lobbies.yml").toPath();
+			String previous = java.nio.file.Files.readString(disk);
+			File blocked = directory.newFile("blocked");
+			when(f.plugin.getDataFolder()).thenReturn(blocked);
+			Location spawn = new Location(f.world, 20, 5, 0);
+			Location oldJoin = f.lobby.getJoinSpawn();
+			Location oldExit = f.lobby.getExitSpawn();
+			assertThrows(IllegalStateException.class, () -> f.handler.createLobby("retry", spawn));
+			assertThrows(IllegalStateException.class, () -> f.lobby.setJoinSpawn(spawn));
+			assertThrows(IllegalStateException.class, () -> f.lobby.setExitSpawn(spawn));
+			new LobbySetSpawnCommand(f.handler).execute(f.player, new String[]{"test"});
+			new LobbySetExitCommand(f.handler).execute(f.player, new String[]{"test"});
+			verify(f.player, times(2)).sendMessage("Ayarlar diske kaydedilemedi.");
+			assertNull(f.handler.getLobby("retry"));
+			assertEquals(oldJoin, f.lobby.getJoinSpawn());
+			assertEquals(oldExit, f.lobby.getExitSpawn());
+			assertEquals(previous, java.nio.file.Files.readString(disk));
+
+			when(f.plugin.getDataFolder()).thenReturn(directory.getRoot());
+			assertSame(f.handler.createLobby("retry", spawn), f.handler.getLobby("retry"));
+			f.lobby.setJoinSpawn(spawn);
+			f.lobby.setExitSpawn(spawn);
+			YamlConfiguration saved = YamlConfiguration.loadConfiguration(disk.toFile());
+			String expected = ConfigUtil.spawnToYmlString(LocationUtil.cleanSpawn(spawn), true);
+			assertEquals(expected, saved.getString("lobbies.retry.spawn"));
+			assertEquals(expected, saved.getString("lobbies.test.spawn"));
+			assertEquals(expected, saved.getString("lobbies.test.exit"));
+		}
+	}
+
+	@Test
+	public void corruptProfileKeepsLobbyAndOtherSlots() throws Exception {
+		try (Fixture f = new Fixture()) {
+			YamlConfiguration yaml = new YamlConfiguration();
+			yaml.set("lobbies.saved.spawn", "spawn");
+			yaml.set("lobbies.saved.arenas", List.of());
+			yaml.set("lobbies.saved.profiles.1.mode", "INVALID");
+			yaml.set("lobbies.saved.profiles.2.mode", "TDM");
+			yaml.set("lobbies.saved.profiles.3", "invalid slot");
+			f.config.when(() -> ConfigUtil.loadConfig("lobbies", f.plugin)).thenReturn(yaml);
+			f.config.when(() -> ConfigUtil.spawnFromYmlString("spawn")).thenReturn(f.origin);
+			f.config.when(() -> ConfigUtil.assertKeyExists(any(), anyString())).thenCallRealMethod();
+			PbLobbyHandler loaded = new PbLobbyHandler(f.plugin, f.kitHandler, f.commandTrigger);
+			loaded.loadLobbies(mock(me.gorgeousone.paintball.arena.PbArenaHandler.class));
+			PbLobby lobby = loaded.getLobby("saved");
+			assertNotNull(lobby);
+			assertNull(lobby.savedProfile(1));
+			assertEquals(RoundRules.Mode.TDM, lobby.savedProfile(2).round.mode());
+			assertNull(lobby.savedProfile(3));
+		}
+	}
+
+	@Test
+	public void globalSaveReconcilesWaitingLobbyOnce() throws Exception {
+		assertMinimumChangeStartsOnce(false);
+	}
+
+	@Test
+	public void supportedReloadReconcilesWaitingLobbyOnce() throws Exception {
+		assertMinimumChangeStartsOnce(true);
+	}
+
+	private void assertMinimumChangeStartsOnce(boolean reload) throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.MIN_PLAYERS = 3;
+			f.lobby.linkArena(f.arena(new Location(f.world, 20, 5, 0)));
+			f.lobby.joinPlayer(f.player);
+			f.lobby.joinPlayer(f.opponent());
+			assertNull(f.lobbyTask.get());
+
+			var plugin = mock(me.gorgeousone.paintball.PaintballPlugin.class, CALLS_REAL_METHODS);
+			Map<String, Object> fields = Map.of("lobbyHandler", f.handler, "kitHandler", f.kitHandler,
+					"commandTrigger", f.commandTrigger);
+			for (var entry : fields.entrySet()) {
+				Field field = plugin.getClass().getDeclaredField(entry.getKey());
+				field.setAccessible(true);
+				field.set(plugin, entry.getValue());
+			}
+			YamlConfiguration old = new YamlConfiguration();
+			old.set("game.min-players", 3);
+			old.set("game.max-players", 8);
+			YamlConfiguration updated = new YamlConfiguration();
+			updated.set("game.min-players", 2);
+			var loaded = new AtomicReference<YamlConfiguration>(old);
+			doAnswer(call -> loaded.get()).when(plugin).getConfig();
+			doAnswer(call -> { loaded.set(updated); return null; }).when(plugin).reloadConfig();
+			doNothing().when(plugin).saveConfig();
+			try (MockedStatic<ConfigSettings> settings = mockStatic(ConfigSettings.class)) {
+				settings.when(() -> ConfigSettings.clamp(anyInt(), anyInt(), anyInt())).thenCallRealMethod();
+				settings.when(() -> ConfigSettings.loadSettings(updated)).thenAnswer(call -> {
+					ConfigSettings.MIN_PLAYERS = updated.getInt("game.min-players");
+					return null;
+				});
+				if (reload) {
+					try (MockedStatic<KitType> kitTypes = mockStatic(KitType.class);
+						 MockedStatic<TeamType> teamTypes = mockStatic(TeamType.class);
+						 MockedStatic<Message> messages = mockStatic(Message.class)) {
+						kitTypes.when(KitType::updateLanguage).thenAnswer(call -> null);
+						kitTypes.when(KitType::updateItems).thenAnswer(call -> null);
+						teamTypes.when(TeamType::values).thenReturn(new TeamType[]{TeamType.EMBER, TeamType.ICE});
+						plugin.reload();
+					}
+				} else plugin.saveTuning(Map.of("game.min-players", 2));
+			}
+			assertNotNull(f.lobbyTask.get());
+			verify(Bukkit.getScheduler(), times(1)).runTaskTimer(eq(f.plugin), any(Runnable.class), eq(0L), eq(20L));
 		}
 	}
 

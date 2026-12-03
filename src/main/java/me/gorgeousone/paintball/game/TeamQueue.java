@@ -28,11 +28,11 @@ public class TeamQueue {
 	}
 	
 	public void onQueueForTeam(SlotClickEvent event) {
-		Player player = event.getPlayer();
+		togglePreference(event.getPlayer(), TeamType.values()[event.getClickedSlot()]);
+	}
+
+	public void togglePreference(Player player, TeamType newTeam) {
 		UUID playerId = player.getUniqueId();
-		
-		int slot = event.getClickedSlot();
-		TeamType newTeam = TeamType.values()[slot];
 		TeamType queuedTeam = teamQueues.getOrDefault(playerId, null);
 		
 		if (newTeam == queuedTeam) { //I hope it's not possible to queue for team null :D

@@ -6,11 +6,7 @@ import org.bukkit.command.CommandSender;
 public abstract class StringUtil {
 	
 	public static final ChatColor MSG_COLOR = ChatColor.GRAY;
-	public static final String PLUGIN_PREFIX =
-			ChatColor.DARK_GRAY + "[" +
-			ChatColor.GOLD + "Paintball" +
-			ChatColor.DARK_GRAY + "] " +
-			ChatColor.GRAY;
+	public static final String PLUGIN_PREFIX = me.gorgeousone.paintball.menu.Presentation.BRAND + " §8» §7";
 	
 	private StringUtil() {}
 	

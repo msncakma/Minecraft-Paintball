@@ -37,8 +37,12 @@ public class LobbySetExitCommand extends ArgCommand {
 			return;
 		}
 		Player player = (Player) sender;
-		lobby.setExitSpawn(player.getLocation());
-		Message.LOBBY_EXIT_SET.send(sender, lobby.getName(), LocationUtil.humanBlockPos(lobby.getJoinSpawn()));
+		try {
+			lobby.setExitSpawn(player.getLocation());
+			Message.LOBBY_EXIT_SET.send(sender, lobby.getName(), LocationUtil.humanBlockPos(lobby.getExitSpawn()));
+		} catch (IllegalStateException e) {
+			sender.sendMessage(e.getMessage());
+		}
 	}
 	
 	@Override

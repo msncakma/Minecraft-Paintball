@@ -23,7 +23,11 @@ public class ReloadCommand extends BaseCommand {
 	
 	@Override
 	protected void onCommand(CommandSender sender, String[] args) {
-		plugin.reload();
-		StringUtil.msg(sender, "Reloaded config values.");
+		try {
+			plugin.reload();
+			StringUtil.msg(sender, "Paintball ayarları yeniden okundu.");
+		} catch (IllegalStateException e) {
+			sender.sendMessage(e.getMessage());
+		}
 	}
 }

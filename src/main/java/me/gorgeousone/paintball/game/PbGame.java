@@ -9,6 +9,7 @@ import me.gorgeousone.paintball.equipment.IngameEquipment;
 import me.gorgeousone.paintball.equipment.SlotClickEvent;
 import me.gorgeousone.paintball.kit.KitType;
 import me.gorgeousone.paintball.kit.PbKitHandler;
+import me.gorgeousone.paintball.menu.Presentation;
 import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.team.TeamType;
 import me.gorgeousone.paintball.util.SoundUtil;
@@ -257,6 +258,20 @@ public class PbGame {
 		if (gameBoard != null) gameBoard.setLine(13, line + StringUtil.pad(13));
 	}
 
+	public String roundStateLabel() {
+		if (isPaused()) return "Duraklatıldı";
+		switch (state) {
+			case COUNTING_DOWN: return "Hazırlık";
+			case RUNNING: return "Oynanıyor";
+			case OVER: return "Sonuç";
+			default: return "Lobi";
+		}
+	}
+
+	public int remainingSeconds() {
+		return Math.max(0, rules.seconds() - elapsedTicks / 20);
+	}
+
 	public boolean isPaused() {
 		return paused && (state == GameState.COUNTING_DOWN || state == GameState.RUNNING);
 	}
@@ -368,14 +383,15 @@ public class PbGame {
 
 	private void updateSpectators() {
 		gameBoard.setLine(12, "İzleyici " + spectatorCount);
+		gameBoard.setLine(6, "Katılımcı " + size());
 	}
 
 	private void createScoreboard() {
 		gameBoard = new GameBoard(15);
-		gameBoard.setTitle("" + ChatColor.GOLD + ChatColor.BOLD + "SUPER PAINTBALL");
+		gameBoard.setTitle(Presentation.BRAND);
 		allPlayers(p -> gameBoard.addPlayer(p));
 		setSessionLine(sessionLine);
-		gameBoard.setLine(14, rules.mode().name());
+		gameBoard.setLine(14, Presentation.mode(rules.mode()));
 		updateSpectators();
 		if (rules.freeForAll()) return;
 		int i = RANKING_LINES + 2;
@@ -773,7 +789,8 @@ public class PbGame {
 
 	public void updateAliveScores() {
 		if (gameBoard == null) return;
-		gameBoard.setLine(15, (paused ? "Duraklatıldı · " : "") + "Süre " + (rules.seconds() - elapsedTicks / 20) + " sn");
+		updateSpectators();
+		gameBoard.setLine(15, roundStateLabel() + " · " + remainingSeconds() + " sn");
 		if (rules.freeForAll()) {
 			gameBoard.setLine(7, "Skor sınırı " + rules.scoreLimit());
 			return;

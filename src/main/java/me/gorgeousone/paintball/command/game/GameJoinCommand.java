@@ -25,6 +25,8 @@ public class GameJoinCommand extends ArgCommand {
 	
 	public GameJoinCommand(PbLobbyHandler lobbyHandler) {
 		super("join");
+		addAlias("katıl");
+		addAlias("katil");
 		this.addArg(new Argument("lobby name", ArgType.STRING));
 		this.addArg(new Argument("player", ArgType.STRING).setDefault("~"));
 		this.setPlayerRequired(false);
@@ -45,6 +47,10 @@ public class GameJoinCommand extends ArgCommand {
 		Player player;
 		
 		if (!sender.hasPermission("paintball.moderator") || playerName.equals("~")) {
+			if (!(sender instanceof Player)) {
+				sender.sendMessage("Konsoldan katılım için çevrimiçi oyuncu adı gir.");
+				return;
+			}
 			player = (Player) sender;
 		} else {
 			player = Bukkit.getPlayer(playerName);

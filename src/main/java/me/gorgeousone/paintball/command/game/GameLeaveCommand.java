@@ -21,6 +21,8 @@ public class GameLeaveCommand extends ArgCommand {
 	
 	public GameLeaveCommand(PbLobbyHandler lobbyHandler) {
 		super("leave");
+		addAlias("ayrıl");
+		addAlias("ayril");
 		addFlag("-here");
 		this.lobbyHandler = lobbyHandler;
 	}
@@ -28,15 +30,19 @@ public class GameLeaveCommand extends ArgCommand {
 	@Override
 	protected void executeArgs(CommandSender sender, List<ArgValue> argValues, Set<String> usedFlags) {
 		Player player = (Player) sender;
+		leave(lobbyHandler, player, usedFlags.contains("here"));
+	}
+
+	public static void leave(PbLobbyHandler lobbyHandler, Player player, boolean here) {
 		UUID playerId = player.getUniqueId();
 		PbLobby lobby = lobbyHandler.getLobby(playerId);
 		
 		if (lobby == null) {
-			if (!lobbyHandler.recoverPlayer(player, usedFlags.contains("here"))) Message.NOT_IN_LOBBY.send(sender);
+			if (!lobbyHandler.recoverPlayer(player, here)) Message.NOT_IN_LOBBY.send(player);
 			return;
 		}
-		if (usedFlags.contains("here")) {
-			player.sendMessage("Use /pb leave first to exit the Paintball lobby.");
+		if (here) {
+			player.sendMessage("Önce Paintball lobisinden ayrılmak için /pb leave kullan.");
 			return;
 		}
 		lobby.removePlayer(player, true);

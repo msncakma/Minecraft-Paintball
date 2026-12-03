@@ -79,11 +79,11 @@ public abstract class BaseCommand {
 	 */
 	public void execute(CommandSender sender, String[] args) {
 		if (isPlayerRequired() && !(sender instanceof Player)) {
-			sender.sendMessage(ChatColor.RED + "Only players can execute this command.");
+			sender.sendMessage(ChatColor.RED + "Bu komutu oyundan kullan.");
 			return;
 		}
 		if (!passesPermission(sender)) {
-			sender.sendMessage(ChatColor.RED + "You do not have the permission for this command.");
+			sender.sendMessage(ChatColor.RED + "Bu komut için yetkin yok.");
 			return;
 		}
 		onCommand(sender, args);

@@ -37,8 +37,12 @@ public class LobbySetSpawnCommand extends ArgCommand {
 			return;
 		}
 		Player player = (Player) sender;
-		lobby.setJoinSpawn(player.getLocation());
-		Message.LOBBY_SPAWN_SET.send(sender, lobby.getName(), LocationUtil.humanBlockPos(lobby.getJoinSpawn()));
+		try {
+			lobby.setJoinSpawn(player.getLocation());
+			Message.LOBBY_SPAWN_SET.send(sender, lobby.getName(), LocationUtil.humanBlockPos(lobby.getJoinSpawn()));
+		} catch (IllegalStateException e) {
+			sender.sendMessage(e.getMessage());
+		}
 	}
 	
 	@Override

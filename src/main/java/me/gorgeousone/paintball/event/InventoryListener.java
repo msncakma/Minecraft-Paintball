@@ -1,9 +1,6 @@
 package me.gorgeousone.paintball.event;
 
-import me.gorgeousone.paintball.Message;
-import me.gorgeousone.paintball.game.PbLobby;
 import me.gorgeousone.paintball.game.PbLobbyHandler;
-import me.gorgeousone.paintball.kit.PbKitHandler;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -13,9 +10,6 @@ import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerPickupItemEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
-import org.bukkit.inventory.Inventory;
-
-import java.util.UUID;
 
 /**
  * Listener to cancel inventory changes by players in lobbies and game.
@@ -23,11 +17,9 @@ import java.util.UUID;
 public class InventoryListener implements Listener {
 	
 	private final PbLobbyHandler lobbyHandler;
-	private final PbKitHandler kitHandler;
 	
-	public InventoryListener(PbLobbyHandler lobbyHandler, PbKitHandler kitHandler) {
+	public InventoryListener(PbLobbyHandler lobbyHandler) {
 		this.lobbyHandler = lobbyHandler;
-		this.kitHandler = kitHandler;
 	}
 	
 	@EventHandler
@@ -69,27 +61,6 @@ public class InventoryListener implements Listener {
 		if (!(entity instanceof Player)) {
 			return;
 		}
-		Player player = (Player) entity;
-		UUID playerId = player.getUniqueId();
-		PbLobby lobby = lobbyHandler.getLobby(playerId);
-		
-		if (lobby == null) {
-			return;
-		}
-		event.setCancelled(true);
-		if (!lobby.hasPlayer(playerId) || lobby.getGame().isRunning() || lobby.isSpectating(playerId)) return;
-		String title = event.getView().getTitle();
-		Inventory inv = event.getInventory();
-		int clickedSlot = event.getSlot();
-		
-		if (title.equals(Message.UI_KIT_SELECT)) {
-			boolean changedKit = kitHandler.onSelectKit(player, inv, clickedSlot);
-			
-			if (changedKit) {
-				lobby.getEquip().equip(player);
-			}
-		} else if (title.equals(Message.UI_VOTE_MAP)) {
-			lobby.addMapVote(player, inv, clickedSlot);
-		}
+		if (lobbyHandler.getLobby(entity.getUniqueId()) != null) event.setCancelled(true);
 	}
 }

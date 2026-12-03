@@ -1,0 +1,4 @@
+# İzole geliştirme sunucusunda TAB ad biçimi örneği.
+_DEFAULT_:
+  tabprefix: '%paintball_list_prefix%'
+  tabsuffix: '&r'
