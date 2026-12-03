@@ -1,4 +1,4 @@
-"""Regression fixtures for the Stage 7 event TAB sidebar."""
+"""Regression fixtures for the Stage 7 event TAB player list and sidebar."""
 
 import importlib.util
 import io
@@ -24,12 +24,21 @@ scoreboard:
 
 EXPECTED_ORDER = ["stage7-observer", "stage7-match", "stage7-idle", "stage7-welcome"]
 
+FALLBACK_DESIGNS = """\
+other-world:
+  display-condition: '%world%=other'
+  header: ['%animation:other-logo%']
+default:
+  footer: ['Default footer']
+"""
 
-def generate(inherited=LEGACY_BOARDS):
+
+def generate(inherited=LEGACY_BOARDS, designs=FALLBACK_DESIGNS):
     tab = stage7.YAML_CODEC.load("""\
 layout: {enabled: false}
 global-playerlist: {enabled: false}
 mysql: {enabled: false}
+scoreboard-teams: {enabled: true}
 scoreboard:
   enabled: false
   toggle-command: /sidebar
@@ -37,6 +46,7 @@ scoreboard:
   scoreboards: {}
 """)
     tab["scoreboard"]["scoreboards"] = stage7.YAML_CODEC.load(inherited)
+    tab["header-footer"] = {"enabled": False, "designs": stage7.YAML_CODEC.load(designs)}
     configs = {
         "Paintball/config.yml": {},
         "TAB/config.yml": tab,
@@ -44,13 +54,10 @@ scoreboard:
         "TAB/users.yml": {},
         "TAB/animations.yml": {},
         "msnChat/config.yml": {"format": "{message}"},
-        "config.yml": stage7.YAML_CODEC.load(
-            "header-footer: {designs: {event: {header: ['%animation:logo%'], footer: ['Event']}}}"),
-        "animations.yml": {"logo": {"texts": ["Event"], "change-interval": 1000}},
     }
     with patch.object(stage7, "arena_checks"), patch.object(
             stage7, "load", side_effect=lambda root, name, **kwargs: configs[name]):
-        generated = stage7.prepare(Path("event"), Path("style"), "event", "logo", "local")
+        generated = stage7.prepare(Path("event"), "local")
     serialized = io.StringIO()
     stage7.YAML_CODEC.dump(generated["TAB/config.yml"], serialized)
     return stage7.YAML_CODEC.load(serialized.getvalue())
@@ -68,6 +75,35 @@ def visible_board(boards, placeholders):
     return None
 
 
+class PlayerListTests(unittest.TestCase):
+    def test_replaces_legacy_event_design_with_compact_static_copy(self):
+        legacy = FALLBACK_DESIGNS + """\
+stage7-event:
+  header: ['%animation:logo%', '--------', '/discord /yardım /website']
+  footer: ['/pb menu', 'example.com', '%ping%']
+"""
+        tab = generate(designs=legacy)
+        headers = tab["header-footer"]
+        self.assertTrue(headers["enabled"])
+        event = headers["designs"]["stage7-event"]
+        self.assertEqual(event, {
+            "header": ["Paintball · Etkinlik"],
+            "footer": ["Oyuncu: %online%"],
+            "display-condition": "%world%=Spawn|%world%=paintball",
+        })
+        content = " ".join(event["header"] + event["footer"])
+        self.assertNotRegex(content, r"%animation:|/discord|/yardım|/website|/pb menu|%ping%|example\.com")
+        self.assertTrue(tab["tablist-name-formatting"]["enabled"])
+        self.assertFalse(tab["layout"]["enabled"])
+        self.assertFalse(tab["global-playerlist"]["enabled"])
+
+    def test_event_design_precedes_world_specific_and_default_fallbacks(self):
+        designs = generate()["header-footer"]["designs"]
+        self.assertEqual(list(designs), ["stage7-event", "other-world", "default"])
+        self.assertEqual(dict(list(designs.items())[1:]),
+                         stage7.YAML_CODEC.load(FALLBACK_DESIGNS))
+
+
 class ScoreboardFallbackTests(unittest.TestCase):
     def test_replaces_inherited_survival_boards_with_fixed_event_order(self):
         tab = generate()
@@ -81,8 +117,7 @@ class ScoreboardFallbackTests(unittest.TestCase):
         self.assertEqual(scoreboard["toggle-command"], "/sidebar")
         self.assertTrue(scoreboard["remember-toggle-choice"])
         self.assertEqual(tab["mysql"], {"enabled": False})
-        self.assertFalse(tab["scoreboard-teams"]["enabled"])
-        self.assertEqual(tab["header-footer"]["designs"]["stage7-event"]["footer"], ["Event"])
+        self.assertTrue(tab["scoreboard-teams"]["enabled"])
 
     def test_every_board_uses_only_event_content(self):
         boards = generate()["scoreboard"]["scoreboards"]
@@ -102,6 +137,28 @@ class ScoreboardFallbackTests(unittest.TestCase):
         self.assertTrue(any(line.endswith("/pb menu help") for line in welcome["lines"]))
         self.assertNotIn("%", " ".join(welcome["lines"]))
 
+    def test_sidebar_layout_is_compact(self):
+        boards = generate()["scoreboard"]["scoreboards"]
+        active_fields = [
+            "mode", "arena", "role", "team", "round_score",
+            "round_top_1", "round_top_2", "round_top_3",
+        ]
+        for name, max_lines, fields in (
+            ("stage7-observer", 7, active_fields),
+            ("stage7-match", 7, active_fields),
+            ("stage7-idle", 3, ["mode", "participants", "spectators"]),
+            ("stage7-welcome", 2, []),
+        ):
+            with self.subTest(board=name):
+                board = boards[name]
+                self.assertLessEqual(len(board["lines"]), max_lines)
+                content = " ".join([board["title"], *board["lines"]])
+                # Round activity is a display-condition input only.
+                self.assertNotRegex(
+                    content, r"%paintball_(?:round_state|round_active|seconds|session|round_outcome)%")
+                self.assertEqual(re.findall(r"%paintball_(\w+)%", content), fields)
+        self.assertTrue(any(line.endswith("/pb menu") for line in boards["stage7-idle"]["lines"]))
+
     def test_membership_transitions_and_observer_priority(self):
         boards = generate()["scoreboard"]["scoreboards"]
         for label, states, expected in (
@@ -109,8 +166,11 @@ class ScoreboardFallbackTests(unittest.TestCase):
             ("queued", ("true", "false", "false"), "stage7-idle"),
             ("active", ("true", "true", "false"), "stage7-match"),
             ("observer also active", ("true", "true", "true"), "stage7-observer"),
+            ("observer without active round", ("true", "false", "true"), "stage7-idle"),
+            ("observer with unresolved round", ("true", None, "true"), "stage7-welcome"),
             ("after leave", ("false", "false", "false"), "stage7-welcome"),
             ("nonmember with stale round flag", ("false", "true", "false"), "stage7-welcome"),
+            ("unresolved membership with active round", (None, "true", "false"), "stage7-welcome"),
             ("unresolved", (None, None, None), "stage7-welcome"),
             ("initial round state", ("true", "", "false"), "stage7-welcome"),
         ):

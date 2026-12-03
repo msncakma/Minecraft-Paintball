@@ -12,6 +12,7 @@
 - 17:11:08 açılışı: TAB v6.1.0, ProtocolLib v5.4.0 ve MinecraftPaintball v1.3.3 etkin; MariaDB backend hazır; 6 arena ve 1 lobi yüklendi; takım glow etkin; Paper `Done` verdi ve `10.10.0.3:19815` dinlemesi açıldı. GrimAC'nin önceden görülen SLF4J(W) mesajları ERROR seviyesine yönleniyor; Paintball/TAB açılış hatası görülmedi.
 - Yedek anındaki DB: sürüm 1, 18 legacy satırı, 30 tamamlanmış tur sonucu, 15 event. Sonraki açılıştan sonra sorgu 33 tur sonucu ve 16 event gösterdi; rollback'te DB'yi eski dump ile körlemesine ezmeyin.
 - Üç istemci bağlandı; açılış/menü etkileşimi görüldü ancak tam istemci kabulü **geçti** sayılmadı. Aşağıdaki istemci testleri operatör tarafından tamamlanmalı. SMP/auth/lobi/proxyye işlem yapılmadı.
+- **TAB/skorboard sadeleştirmesi kuruldu (3 Aralık 2026, 21:30 +03):** 0 oyuncu doğrulanıp yalnız etkinlik sunucusu kontrollü durduruldu; temiz kayıt ve backup `/home/worker/workspace/paintball-rollbacks/20261203T212807/`. Sadece `TAB/config.yml` atomik değiştirildi; JAR ve diğer plugin configleri değiştirilmedi. Yeni TAB SHA-256 `b119fa0591b64d98f42b61aa7fb9ed1935ffe6408f014047072cb05f9cf962df`; scoreboard-team ayarı ve oyuncu rol/takım önekleri korundu. 21:30:30 açılışı: TAB v6.1.0 ve MinecraftPaintball v1.3.3 etkin, 6 arena/1 lobi/MariaDB/ProtocolLib glow yüklendi, Paper `Done` verdi, `10.10.0.3:19815` yeniden dinliyor. Worker'da 6 Python testi geçti; gerçek istemci görünüm testi operatörde bekliyor. `/reload` kullanılmadı; başka sunuculara dokunulmadı.
 
 ## Önceki kurulu paket ve sınırlar
 

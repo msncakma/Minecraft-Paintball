@@ -53,51 +53,17 @@ def section(data, key):
     return mapping(data.setdefault(key, CommentedMap()), key)
 
 
-def first(data, key, value):
-    if key in data and data[key] != value:
-        raise Invalid(f"Existing {key} conflicts with the Stage 7 entry.")
-    if key in data:
-        del data[key]
-    data.insert(0, key, value)
-
-
-def selected_style(tab, animations, source, design_key, logo):
-    config = load(source, "config.yml")
-    designs = section(section(config, "header-footer"), "designs")
-    design = mapping(designs.get(design_key), "Selected source design")
-    copied = CommentedMap()
-    for key in ("header", "footer"):
-        lines = design.get(key)
-        if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
-            raise Invalid("Selected source design must have header and footer string lists.")
-        copied[key] = list(lines)
-    references = re.compile(r"%animation:([^%]+)%")
-    pending = references.findall("\n".join(copied["header"] + copied["footer"]))
-    if logo not in pending:
-        raise Invalid("Selected design must reference the selected logo animation.")
-    definitions = load(source, "animations.yml")
-    copied_names = set()
-    while pending:
-        name = pending.pop()
-        if name in copied_names:
-            continue
-        animation = mapping(definitions.get(name), "Referenced source animation")
-        frames = animation.get("texts")
-        interval = animation.get("change-interval")
-        if (not isinstance(frames, list) or not frames
-                or not all(isinstance(frame, str) for frame in frames)
-                or type(interval) is not int or interval < 1):
-            raise Invalid("Referenced source animation has invalid texts or change-interval.")
-        if name in animations and animations[name] != animation:
-            raise Invalid("A selected animation conflicts with an event animation.")
-        if name not in animations:
-            animations[name] = animation
-        copied_names.add(name)
-        pending.extend(references.findall("\n".join(frames)))
-    copied["display-condition"] = "%world%=Spawn|%world%=paintball"
+def event_header_footer(tab):
     headers = section(tab, "header-footer")
     headers["enabled"] = True
-    first(section(headers, "designs"), "stage7-event", copied)
+    designs = section(headers, "designs")
+    if "stage7-event" in designs:
+        del designs["stage7-event"]
+    designs.insert(0, "stage7-event", {
+        "display-condition": "%world%=Spawn|%world%=paintball",
+        "header": ["Paintball · Etkinlik"],
+        "footer": ["Oyuncu: %online%"],
+    })
 
 
 def tab_prefixes(data):
@@ -174,37 +140,34 @@ def event_scoreboards(tab):
     boards = CommentedMap()
     title = "&6&lZurnaCraft &8· &fPaintball"
     active = [
-        "&7Mod &f%paintball_mode%", "&7Rol &f%paintball_role% %paintball_team%",
-        "&7Arena &f%paintball_arena%", "&7Tur &f%paintball_round_state% · %paintball_seconds% sn",
-        "&f%paintball_round_score%", "&6%paintball_round_outcome%",
-        "&6Tüm katılımcılar · İlk3(K/D)",
+        "&f%paintball_mode% &8· &f%paintball_arena%",
+        "&7Rol &f%paintball_role% %paintball_team%",
+        "&f%paintball_round_score%",
+        "&6İlk 3 (K/D)",
         "&f%paintball_round_top_1%", "&f%paintball_round_top_2%", "&f%paintball_round_top_3%",
-        "&7Oturum &f%paintball_session%",
     ]
     for key, condition, lines in (
         ("stage7-observer", "%paintball_observer%=true;%paintball_round_active%=true",
-         active + ["&7Katılımcı &f%paintball_participants% · &7İzleyici &f%paintball_spectators%"]),
+         active.copy()),
         ("stage7-match", "%paintball_active%=true;%paintball_round_active%=true", active),
         ("stage7-idle", "%paintball_active%=true;%paintball_round_active%=false", [
-            "&7Lobi &f%paintball_lobby%", "&7Mod &f%paintball_mode%",
-            "&7Rol &f%paintball_role%", "&7Oturum &f%paintball_session%",
+            "&7Mod &f%paintball_mode%",
             "&7Katılımcı &f%paintball_participants% · &7İzleyici &f%paintball_spectators%",
+            "&7Menü &f/pb menu",
         ]),
     ):
         boards[key] = {"display-condition": condition, "title": title, "lines": lines}
     boards["stage7-welcome"] = {
         "title": title,
         "lines": [
-            "&6Paintball etkinliğine hoş geldin!",
             "&7Oynamak için &f/pb menu",
             "&7Yardım için &f/pb menu help",
-            "&7Modlar &fEleme · TDM · FFA",
         ],
     }
     scoreboard["scoreboards"] = boards
 
 
-def prepare(root, style, design, logo, backend):
+def prepare(root, backend):
     arena_checks(root)
     files = {name: load(root, name, allow_empty=name == "TAB/users.yml") for name in (
         "Paintball/config.yml", "TAB/config.yml", "TAB/groups.yml", "TAB/users.yml",
@@ -221,9 +184,8 @@ def prepare(root, style, design, logo, backend):
     if tab.get("enable-mysql") or mapping(tab.get("mysql", {}), "TAB mysql").get("enabled"):
         raise Invalid("TAB must load groups and users from event YAML.")
     section(tab, "tablist-name-formatting")["enabled"] = True
-    section(tab, "scoreboard-teams")["enabled"] = False
     event_scoreboards(tab)
-    selected_style(tab, files["TAB/animations.yml"], style, design, logo)
+    event_header_footer(tab)
     groups = files["TAB/groups.yml"]
     section(groups, "_DEFAULT_").setdefault("tabprefix", "")
     tab_prefixes(groups)
@@ -238,24 +200,24 @@ def prepare(root, style, design, logo, backend):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Stages a compact TAB player-list header and online count for Spawn and paintball.",
+    )
     parser.add_argument("input", type=Path, help="Private event plugin-config snapshot")
-    parser.add_argument("--style", type=Path, required=True, help="Private ZurnaSMP TAB config snapshot")
-    parser.add_argument("--design", required=True, help="Selected ZurnaSMP header-footer.designs key")
-    parser.add_argument("--logo", required=True, help="Selected ZurnaSMP animation key")
     parser.add_argument("--backend", required=True, choices=("local", "mariadb"))
     parser.add_argument("--stage", type=Path, help="New output directory. Omit for dry-run.")
     args = parser.parse_args()
     os.umask(0o077)
-    root, style = args.input.resolve(strict=True), args.style.resolve(strict=True)
+    root = args.input.resolve(strict=True)
     output = None
     if args.stage:
         output = args.stage.parent.resolve(strict=True) / args.stage.name
         if output.exists() or output.is_symlink() or any(
                 output.is_relative_to(path) or path.is_relative_to(output)
-                for path in (root, style, PRODUCTION, PRODUCTION.resolve())):
+                for path in (root, PRODUCTION, PRODUCTION.resolve())):
             raise Invalid("Output must be new and separate from inputs and production.")
-    files = prepare(root, style, args.design, args.logo, args.backend)
+    files = prepare(root, args.backend)
     serialized = {}
     for name, config in files.items():
         buffer = io.StringIO()

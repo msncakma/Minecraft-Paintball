@@ -4,16 +4,13 @@ Hermes owns worker verification and the authorized event-only deployment. The ta
 
 ## Prepare a private config bundle
 
-Use a private directory outside the event root. Copy the files listed below from the event's **actual** plugin data directories into the canonical input layout. Copy only the selected ZurnaSMP TAB config and animation files into a separate private style directory from an approved read-only export. Confirm the design and logo names from that export. Stage 3's samples contain no ZurnaSMP header, footer or logo frames.
+Use a private directory outside the event root. Copy the files listed below from the event's **actual** plugin data directories into the canonical input layout.
 
 ```text
 event-configs/
   Paintball/{config,arenas,lobbies}.yml
   TAB/{config,groups,users,animations}.yml
   msnChat/config.yml
-zurnasmp-tab/
-  config.yml
-  animations.yml
 ```
 
 The preparer requires Python 3.9+ and `ruamel.yaml` in the operator's tooling environment. From the worker source checkout:
@@ -21,21 +18,21 @@ The preparer requires Python 3.9+ and `ruamel.yaml` in the operator's tooling en
 ```bash
 umask 077
 python3 scripts/stage7-prepare.py "$private/event-configs" \
-  --style "$private/zurnasmp-tab" --design "$design" --logo "$logo" --backend mariadb
+  --backend mariadb
 python3 scripts/stage7-prepare.py "$private/event-configs" \
-  --style "$private/zurnasmp-tab" --design "$design" --logo "$logo" --backend mariadb \
+  --backend mariadb \
   --stage "$private/stage7"
 ```
 
-Select `--backend local` for isolated file-backed checks. A successful stage yields six files under `stage7` with the plugin-relative paths above, excluding `arenas.yml` and `lobbies.yml`, which are validated in place. The output directory must be new. The tool preserves existing YAML values and comments through round-trip parsing where supported. Blank TAB users files become an empty mapping. Compare the six staged files privately against the captured inputs. Record file hashes and the operator's selected style names, never the configuration contents or credentials. Before installing, recompare the six source hashes and the two arena/lobby hashes against the stopped event. Restage from a fresh capture if any changed.
+Select `--backend local` for isolated file-backed checks. A successful stage yields six files under `stage7` with the plugin-relative paths above, excluding `arenas.yml` and `lobbies.yml`, which are validated in place. The output directory must be new. The tool preserves existing YAML values and comments through round-trip parsing where supported. Blank TAB users files become an empty mapping. Compare the six staged files privately against the captured inputs. Record the file hashes. Before installing, recompare the six source hashes and the two arena/lobby hashes against the stopped event. Restage from a fresh capture if any changed.
 
 - Paintball sets teammate glow on, hands the sidebar to TAB and chat to msnChat, and selects the explicitly supplied persistence backend. Hermes supplies `PAINTBALL_DB_URL`, `PAINTBALL_DB_USER`, `PAINTBALL_DB_PASSWORD` and `PAINTBALL_DB_TLS` through the private environment described below. Use the dedicated Paintball database and verify persistence readiness. [Persistence and migration](stage4-persistence.md)
-- TAB receives the selected header/footer for `Spawn` and `paintball` and the animation definitions those lines reference. Review the selected lines for SMP-specific links, resource-pack glyphs and placeholders unavailable on the event before approving them. TAB name formatting appends the Paintball role/color to existing YAML tab prefixes. Event TAB scoreboard-team management is disabled for the whole event process to avoid a handoff race while Paintball creates or removes teams. This also removes TAB's nametag styling, collision control and team-based sorting outside rounds on the event. Paintball still attaches its team scoreboard without displaying a Bukkit sidebar. TAB's list formatting, header/footer and sidebar stay enabled, and the preparer requires layout and global playerlist to remain off. Existing header/footer designs remain fallback entries. Check existing name-formatting disable conditions and scoreboard toggle preferences on the event clients. [TAB 6.1.0 configuration](https://raw.githubusercontent.com/NEZNAMY/TAB/6.1.0/shared/src/main/resources/config/config.yml)
-- The prepended `<papi:paintball_chat_context>` supplies only the colored role and optional team label. Mode, score, official outcome and top-three history remain on the sidebar and round summary, not on every ordinary chat line. Existing player/message components, permissions and sprites stay in the template. An empty context leaves ordinary chat intact. The installed event msnChat JAR was inspected: version 1.0.0-SNAPSHOT, API 1.20. Its PAPI activation and isolated startup alongside TAB 6.1.0 were verified; actual client chat rendering still needs acceptance.
-- The dedicated event preparer owns the entire TAB `scoreboard.scoreboards` list. It generates observer, match, idle and welcome boards in that order, independent of inherited board IDs. The unconditional Turkish welcome board appears on fresh joins, after leaving Paintball and while Paintball membership or round placeholders are unresolved. It shows the menu commands and modes without economy, shard or survival stats.
-- An idle lobby sidebar shows the selected mode and roster. Match and observer boards use Ember/Ice survivors for elimination, team kills and the limit for TDM, and individual ranking plus the kill limit in FFA. K/D rows use the round's kill/death counts and ordering and shared ranks for ties, as in the end-of-round chat. Session and career rankings are separate views. The published presentation snapshot refreshes every five ticks. TAB and chat may display adjacent snapshots during a transition because they refresh independently.
+- TAB shows a static `Paintball · Etkinlik` header and `Oyuncu: %online%` footer around the player roster in `Spawn` and `paintball`. The preparer inserts or replaces `stage7-event` as the first design and keeps inherited designs and animation definitions for fallback worlds; the Paintball header/footer itself has no animation reference. TAB name formatting appends the Paintball role/color to existing YAML tab prefixes. The preparer preserves the captured `scoreboard-teams` setting; this UI cleanup does not alter nametag styling, collision control, or team sorting. Paintball attaches its team scoreboard without displaying a Bukkit sidebar. TAB's list formatting, header/footer and sidebar stay enabled, and the preparer requires layout and global playerlist to remain off. Check existing name-formatting disable conditions and scoreboard toggle preferences on the event clients. [TAB 6.1.0 configuration](https://raw.githubusercontent.com/NEZNAMY/TAB/6.1.0/shared/src/main/resources/config/config.yml)
+- The prepended `<papi:paintball_chat_context>` supplies only the colored role and optional team label. The sidebar shows the current score and top three, and the round summary reports the official outcome. Existing player/message components, permissions and sprites stay in the template. An empty context leaves ordinary chat intact. The installed event msnChat JAR was inspected: version 1.0.0-SNAPSHOT, API 1.20. Its PAPI activation and isolated startup alongside TAB 6.1.0 were verified; actual client chat rendering still needs acceptance.
+- The dedicated event preparer owns the entire TAB `scoreboard.scoreboards` list. It generates observer, match, idle and welcome boards in that order, independent of inherited board IDs. The unconditional Turkish welcome board appears on fresh joins, after leaving Paintball and while Paintball membership or round placeholders are unresolved. Its two Turkish instructions show `/pb menu` and `/pb menu help`.
+- The idle board has three lines for the selected mode, participant and spectator counts, and `/pb menu`. The seven-line match and observer boards show mode and arena on one line, role and team when applicable, the current score, and the top three. The score line shows Ember/Ice survivors for elimination, team kills and the limit for TDM, and the kill limit for FFA. The boss bar owns the phase and remaining time (`mm:ss`). K/D rows use the round's kill/death counts and ordering and shared ranks for ties, as in the end-of-round chat. Session and career rankings are separate views. The published presentation snapshot refreshes every five ticks. TAB and chat may display adjacent snapshots during a transition because they refresh independently.
 
-Run the focused scoreboard regression from the worker checkout in the preparer's Python environment.
+Run the focused TAB player-list and sidebar regressions from the worker checkout in the preparer's Python environment.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_stage7_scoreboard_fallback.py'
@@ -63,7 +60,7 @@ The preparer reports recorded team and neutral spawn counts. Distinct, safe bloc
 
 Use an isolated event rehearsal with six players for 3v3 and a spare observer, then do the approved event checks with the same scenarios:
 
-- Open `/pb menu help`, player and admin menus, kits and Arena rotasyonu. Check Turkish text, permissions and one idle Paintball board. Verify real list prefixes, selected logo animation, header and footer in both event worlds. Confirm ordinary chat still uses the existing format.
+- Open `/pb menu help`, player and admin menus, kits and Arena rotasyonu. Check Turkish text, permissions and one idle Paintball board. Press TAB in both event worlds and verify the actual roster, role and team prefixes, static event header and resolved online count. Confirm ordinary chat still uses the existing format.
 - Play 1v1 elimination, 2v2 TDM and 3v3 team play. Confirm fixed-size gates, elimination survivor counts, TDM score increments and respawn, scoreboard/chat agreement and scoreboard transitions. Check the teammate nametag and outline through cover, hidden enemy nametag and lack of enemy outline, and observer views from separate clients.
 - Run an FFA round on a validated map. Verify separate neutral spawns, no teammate glow or team name, individual kills, respawns, score-limit completion and rankings. In a multi-round session with spare roster capacity, join mid-round, verify observer privacy in entity view and TAB, then verify promotion and kit/inventory handoff at the next eligible round. Exercise disconnect/rejoin and leave while observing.
 - Finish the session and check top three and tie ranks against the end-of-round chat, `/pb stats` and session/career rankings as applicable. Check inventory, armor, game mode and prior visibility after leave or cleanup. Confirm the dedicated statistics store recorded the rounds and session once. Preserve the real-client results and any failures in Hermes's handoff.
