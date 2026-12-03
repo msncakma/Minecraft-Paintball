@@ -18,7 +18,7 @@ Bu akışlar Bukkit çağrı sırasını modelleyen test doubles ile sınanır. 
 
 Worker testleri, önceki turun mermi ve yeniden doğuş çağrılarının elenmesini, aynı ölümün bir kez sayılmasını, korumayı bitiren ilk başarılı atışı, güvenli nokta bulunamadığında tek yeniden denemeyi, süre beraberliğini, kesin kadro ve nötr doğma kapasitesini doğruluyor. Oturum testleri arena temizliği, izleyici terfisi ve sonraki rezervasyonun çağrı sırasını, çıkıştan sonra kadro beklemeyi, yedek dosyasının tur arasında korunmasını ve tek maç izleyicisinin çıkışını kapsıyor.
 
-- [x] Tamamlanan turun YAML istatistiklerini ve çevrimiçi ödül alıcılarını sonuç anında sabitle. Normal bitişte ve sonuç ekranında durdurmada komutları bir kez tetikle. Paintball'dan ayrılan alıcı çevrimiçiyse ödül alabilir. Komut çalıştırılırken çevrimdışı olan alıcı atlanır ve yeniden girişte ödül tekrarlanmaz. Yarım kalan tur sonuç ve komut üretmez.
+- [x] Tamamlanan turun istatistiklerini ve çevrimiçi ödül alıcılarını sonuç anında sabitle. Normal bitişte ve sonuç ekranında durdurmada komutları bir kez tetikle. Paintball'dan ayrılan alıcı çevrimiçiyse ödül alabilir. Komut çalıştırılırken çevrimdışı olan alıcı atlanır ve yeniden girişte ödül tekrarlanmaz. Yarım kalan tur iptal olarak saklanır ve ödül komutu üretmez.
 - [x] FFA zaman aşımında kazananı çevrimiçi aktif tur kadrosundan seç, ayrılan oyuncunun K/D geçmişini koru. Çakışan takım doğma noktalarından geçerli 1v1 ve 2v2 yerleşimi seç.
 - [x] Başlangıç ve yeniden doğuş teleportu içinden durdurmada, dış çağrı döndükten sonra lobi veya çıkış konumuna dön. Tur ve kadro sahipliğini kaybeden çağrı ekipman değiştirmez. Worker testleri aynı oyuncunun hızlı yeniden girişini ve yeni üyeliğinin korunmasını kapsar.
 
@@ -30,7 +30,9 @@ Worker testleri, önceki turun mermi ve yeniden doğuş çağrılarının elenme
 - [x] Stage 3 incelemesinde rotasyonu tıklama başına yeni kopyayla kaydet. Kayıt hatasında lobi oluşturmayı ve giriş/çıkış değişikliklerini geri al. Genel minimum düşünce uygun boşta lobilerde tek geri sayım başlat. Menü ve komut yetkilerini işlem türüne göre uygula.
 - [x] Bozuk profil yuvasını günlükle ve atla. Etkin sayısal ayarları göster. Takımlı tek tur için rastgele başlangıç sun. Sunum görüntülerini UUID ile yayımla.
 - [ ] TAB ve msnChat birlikteyken gerçek istemci liste adı, takım rengi, pano sahipliği ve izleyici gizliliğini doğrula.
-- [ ] Hedef sunucu ve paket bağımlılığı sabitlenince yalnız takım arkadaşına parlamayı uygula. Mevcut paket başlangıç uyarısıyla parlamayı kapalı tutar.
+- [x] Paper 1.20.4 ve isteğe bağlı ProtocolLib 5.4.0 için yalnız canlı takım arkadaşına alıcı bazlı parlamayı uygula. Varsayılan kapalıdır. [Stage 5 uygulaması](stage5-teammate-glow.md)
+- [x] Stage 5 worker package verification and isolated Paper startup passed, including feature-disabled, missing-ProtocolLib and official-ProtocolLib branches. Later release verification reached 104 Java tests, zero failures/errors/skips.
+- [ ] Gerçek istemcilerle parlamayı, görünürlüğü ve geri yüklemeyi doğrula; startup/unit tests do not prove client-visible behavior.
 
 Stage 2 düzeltmeleri kapsamında profil kaydından sonra yeterli kadronun otomatik geri sayımı yeniden başlar. Lobi yüklemede bulunamayan arena kaydı uyarıyla atlanır. Etkin seride lobi rotasyon bağlantıları kilitlenir. Konsoldan oyuncu adı olmadan oyuncu katılımı istenirse Türkçe kullanım mesajı verilir. Eski PAPI kit vuruşu anahtarı artık vuruş değerini döndürür.
 
@@ -39,10 +41,10 @@ Statik kontroller, mock kapsamı ve açık istemci senaryoları [Stage 3 notlar�
 
 ## Kalıcılık ve geçiş
 
-- [ ] MariaDB aşamasında tur sonu istatistik YAML yazımlarını, görüntü toplamlarının ilk yayın ve tur sonu okumalarını, komut ve menü istatistik okumalarını ana sunucu iş parçacığından taşı.
-
-- [ ] Sürümlü MariaDB şeması ve raporlama görünümleri ekle. Oyuncu UUID, oturum, tur, katılım, olay ve sonuçlara sabit benzersiz anahtarlar ver. Sınırlı yazma kuyruğunu, yerel yazım günlüğünü ve yeniden oynatmayı kesinti altında test et.
-- [ ] Mevcut istatistik YAML dosyalarını yedekleyip doğrula. UUID ve içerik kimliğiyle tekrarlı içe alımı önle, çelişen kopyaları raporla ve tarihsel toplamları kaynağın ayrıntı düzeyinde sakla. Komut ve PAPI'yi aynı istatistik görünümüne bağla.
+- [x] Tur, oturum ve katılımcı sonuçlarını sabit UUID ile dondur. MariaDB şemasını sürümle. Ayrılan katılımcıların kayıtlarını, sonuç ekranında durdurulan serinin tamamlanmış turlarını ve iptal durumunu sakla.
+- [x] JDBC ve istatistik dosyası işlemlerini sınırlı arka plan yazıcısına taşı. Kuyruk basıncını, çevrimdışı yazım günlüğünü, karantinayı, kapanışı ve yeniden oynatmayı worker testlerinde doğrula.
+- [x] Açık onayla kopya YAML dosyalarını yedekle ve doğrula. SHA-256 ve UUID ile tekrarları önle. Çelişen kaynakları karantinaya al. YAML toplamlarını tarihli raporlara ekleme.
+- [x] Komut, menü ve PAPI istatistiklerini ortak UUID önbelleğinden sun. MariaDB üzerinde şema tekrarı, aynı sonuç tekrarı, süreç kesintisi, sıralama ve zaman pencerelerini doğrula. [Stage 4 kurulum ve raporlama](stage4-persistence.md)
 
 ## İzole sunucu ve istemci doğrulaması
 
@@ -50,4 +52,4 @@ Statik kontroller, mock kapsamı ve açık istemci senaryoları [Stage 3 notlar�
 - [ ] İki istemciyle normal ve rastgele eleme başlangıcı, son eleme ve canlandırma, geç izleyici görünürlüğü, önceki turun mermisi/su bombası, canlandırma standı, pano iadesini doğrula. Geçersiz schematic ile karantinayı ve dosya onarıldıktan sonra yönetici resetini gerçek WorldEdit üzerinden sına.
 - [ ] İzole sunucuda gerçek istemcilerle TDM ve DM vuruşlarını, yeniden doğuşu ve korumayı, güvenli nokta doluyken yeniden denemeyi, kenar blok ve dünya sınırı koşullarını, nötr arenayı, tur rotasyonunu, izleyici terfisini, duraklatmayı ve skor panosunu doğrula.
 - [ ] İzole Paper sunucusunda başlangıç ve yeniden doğuş teleportu olayının içinden oturumu durdur. Gerçek istemcide son lobi/çıkış konumunu ve ekipmanı kontrol et. Hızlı ayrılma ve yeniden katılmada son konumu ve yeni üyeliği doğrula.
-- [ ] TAB/msnChat, menü ve MariaDB özelliklerini izole ortamda doğrula.
+- [ ] Gerçek istemci ve izole Paper ile istatistik menüsü, komut ve PAPI durumlarını doğrula. TAB/msnChat bütünleşmesini ayrı aşamada doğrula.

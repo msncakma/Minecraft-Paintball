@@ -1,0 +1,10 @@
+# Use a synthetic WorldEdit schematic named smoke.schem.
+arenas:
+  smoke_arena:
+    schematic: smoke.schem
+    position: 'world=smoke_world,x=0,y=80,z=0'
+    spawns:
+      ember:
+        - 'x=2,y=81,z=2,facing=south'
+      ice:
+        - 'x=8,y=81,z=8,facing=north'

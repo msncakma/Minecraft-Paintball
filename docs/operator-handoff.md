@@ -1,0 +1,44 @@
+# Paintball operatör teslimi
+
+## Doğrulanmış paket ve sınırlar
+
+Kurulu son JAR SHA-256: `d456fba4e9b4e2e499f2fd98bb23c30937954f5ab06f830c18367845319e1f02`.
+
+Worker üzerinde MariaDB entegrasyonu dahil **119 Java testi**, sıfır hata/başarısızlık/atlama ile geçti. Aynı JAR; glow kapalı, ProtocolLib eksik, ProtocolLib mevcut, özel MariaDB ve TAB/msnChat birlikte olmak üzere beş izole Paper açılış senaryosunu geçti. Bu kanıtlar gerçek çok oyunculu oynanış/istemci görünürlüğü doğrulaması değildir.
+
+Giriş-gateway incelemesindeki iki P2 bulgu regresyon testleriyle düzeltildi; bağımsız tekrar inceleme geçti. Son paket 3 Aralık 2026 tarihinde etkinlik sunucusuna yedekli ve kontrollü başlangıçla kuruldu. Kurulan hash, altı arena/bir lobi, glow ve açılış doğrulandı. MariaDB şeması 1 ve eski istatistik kaydı 18 olarak tekrar sorgulandı. Kurulum kaydı worker üzerinde `~/workspace/paintball-nightly-stage7/final-install-result.json` dosyasındadır. Gerçek istemci kabulü hâlâ açık.
+
+## Günlük kullanım
+
+- Oyuncu menüsü: `/pb menu`
+- Yardım: `/pb menu help`
+- Yetkili yönetimi: `/pb menu admin`
+- Doğrudan katılım: `/pb join Paintball`
+- Ayrılma: `/pb leave`
+- İstatistik: `/pb stats`
+
+Yönetim menüsünden mod, kadro, tur sayısı, arena rotasyonu ve başlangıç işlemlerini kullanın. Sabit 1v1/2v2/3v3 profillerinde gereken kadro hazır olmadan başlangıç beklenmez. Tur, oturum ve kariyer sonuçları farklı kapsamlar; `K/D` satırındaki iki sayı eleme/ölüm adetleridir.
+
+## Arena sınırları
+
+Altı arena ve `Paintball` lobisi kurulu. FFA için şu anda yalnız `The_Painted_Gardens` üzerinde beş neutral doğma noktası gerçek hedef dünyada zemin, ayak ve baş blokları şematikle karşılaştırılarak doğrulandı. Başlangıçta en fazla beş FFA oyuncusuyla bu haritayı seçin. Diğer haritaları, neutral noktalar fiziksel olarak doğrulanmadan FFA rotasyonuna eklemeyin. Geometri kontrolü rekabet dengesi veya görsel istemci testi yerine geçmez.
+
+## Tek oturumluk istemci kabul listesi
+
+Önce değerli eşya kullanmadan, kolay tanınan test eşyalarıyla deneyin. 3v3 için altı oyuncu; görünürlük kontrolleri için ayrıca bir izleyici gerekir.
+
+1. **Yeni giriş:** Etkinliğe normal bağlanıp `Spawn` dünyasındayken oyuncu menüsünden katılın. Beklenen: normal dünya geçişi ardından Paintball katılımı; elle dünya değiştirme gerekmemeli. Geçiş sırasında ayrılınca daha sonra kendiliğinden kadroya alınmamalı.
+2. **Menüler/yetkiler:** Yardım ve yönetim ekranlarını açın. Yetkisiz oyuncu yönetim ayarı değiştirememeli. Shift-click, sayı tuşu ve sürükleme menü eşyalarını dışarı taşımamalı.
+3. **Takımlı modlar:** 1v1 eleme, 2v2 TDM ve 3v3 oynayın. Takım arkadaşı glow'u görünmeli; rakip ve izleyici bu glow bilgisini almamalı. Son eleme sonuca dahil olmalı. TDM ölümü bir kez saymalı ve yeniden doğuş koruması çalışmalı.
+4. **FFA:** The_Painted_Gardens'ta farklı neutral noktalarda başlayın. Takım glow'u olmamalı; kişisel skor ve süre/skor sınırı doğru sonuç vermeli.
+5. **Çok tur/izleme:** Birden fazla tur seçin. Geç gelen mevcut turda görünmez izlemeli ve uygun sonraki turda otomatik katılmalı. Her tur tekrar join gerekmemeli. Kopma ve yeniden girişte eski görevler yanlış kadroya dokunmamalı.
+6. **Sunum/sonuç:** TAB, sohbet ve sağ pano aynı takım/rolü göstermeli. Sohbet her mesajda ilk üçü tekrar etmemeli. Resmî kazanan, geçmiş K/D sırasından ayrı anlaşılmalı. Eşit eleme ve ölümde ortak sıra beklenir.
+7. **Geri dönüş:** Ayrılma ve oturum sonunda eşya/zırh/offhand, XP, oyun modu ve uçuş durumunu karşılaştırın. Ardından `/pb stats` ile sonuç kapsamını kontrol edin.
+
+Bu liste kullanıcı tarafından henüz tamamlanmış sayılmıyor. Hata raporuna seçilen mod/arena, tur numarası, oyuncunun rolü, yapılan işlem ve beklenen/gerçek sonucu yazın.
+
+## Bakım ve geri dönüş
+
+`/reload`, `paper reload` veya canlı plugin yeniden yükleme kullanmayın. Yalnız etkinlik sunucusunda kontrollü durdurma, durmuş veri yedeği ve süreç başlangıcı uygulanır. `start.sh` otomatik yeniden başlatma döngüsü içerdiğinden yalnız `stop` göndermek güvenli dosya değiştirme penceresi sağlamaz.
+
+Doğrulanmış ilk geri dönüş paketi: `~/workspace/paintball-rollbacks/20261203T100319/`. FFA/Multiverse ayarından önceki paket: `~/workspace/paintball-rollbacks/20261203T144958/`. Son giriş düzeltmesinden önceki paket: `~/workspace/paintball-rollbacks/20261203T151811/`. Her yeni kurulum kendi tarihli yedeğini de almalı. SQL sonuçlarını veya yeni oyuncu verilerini eski yedekle körlemesine ezmeyin. Kimlik bilgileri Git dışında özel ortam dosyasındadır.

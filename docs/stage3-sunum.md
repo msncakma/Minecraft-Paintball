@@ -1,5 +1,7 @@
 # Stage 3 sunum ve doğrulama
 
+Etkinlik sunucusu için [Stage 7 dağıtım hazırlığı](stage7-event-deployment.md) mevcut ayarları koruyarak TAB ve msnChat yapılandırmasını hazırlar.
+
 ## İzole geliştirme kurulumu
 
 1. Paintball ve PlaceholderAPI ile başlat. Paintball GUI ve kendi Bukkit panosu tek başına kullanılabilir. Dolan lobi otomatik tur başlatmaya devam eder.
@@ -13,7 +15,8 @@
 | --- | --- |
 | Üyelik | `active`, `role`, `observer`, `lobby` |
 | Takım ve liste | `team`, `team_color`, `list_prefix` |
-| Tur ve oturum | `mode`, `round_state`, `arena`, `seconds`, `session`, `participants`, `spectators` |
+| Tur ve oturum | `mode`, `round_state`, `round_active`, `arena`, `seconds`, `session`, `participants`, `spectators` |
+| Etkinlik sunumu | `round_score`, `round_top_1`, `round_top_2`, `round_top_3`, `chat_context` |
 | YAML toplamları | `games_played`, `games_won`, `games_lost`, `kills`, `deaths`, `kd`, `revives` |
 | Kit toplamları | `rifle_*`, `shotgun_*`, `machine_gun_*` için `times_used`, `shots_fired`, `bullet_hits`, `accuracy` |
 
@@ -25,7 +28,7 @@ Ana iş parçacığı çevrimiçi oyuncuların UUID'leriyle her 5 tick'te deği�
 
 ## Takım arkadaşı parlaması
 
-Takım arkadaşı parlaması kapalı ve eklenti bunu başlangıçta günlüğe yazar. Bu checkout ve worker Maven önbelleğinde doğrulanmış, sabit sürümlü bir paket adaptörü bulunmadı. İzole sunucu için hedef Paper/Minecraft ve ProtocolLib veya PacketEvents sürümü sabitlenince alıcı bazlı entity metadata adaptörü eklenebilir. Adaptör yalnız canlı takım arkadaşı çifti ve aynı etkin tur için, alıcının zaten görebildiği takip edilen varlıkta mevcut bayrakları koruyarak glow bitini sunmalı. Tur ve takım değişiminde, ölümde, ayrılmada ve izlemeye geçişte alıcıya orijinal metadata geri gönderilmeli. Observer için spawn/show paketi gönderilmemeli. FFA, rakip takım, izleyici ve önceki tur çiftleri iki gerçek istemciyle sınanmalı.
+Stage 5, Paper 1.20.4 ve isteğe bağlı ProtocolLib 5.4.0 için varsayılan kapalı bir takım arkadaşı parlaması ekler. Kurulum ve bekleyen istemci denemeleri [Stage 5 notlarında](stage5-teammate-glow.md).
 
 ## Doğrulama katmanları
 
@@ -34,3 +37,5 @@ Takım arkadaşı parlaması kapalı ve eklenti bunu başlangıçta günlüğe y
 - Gerçek istemcide hotbar/shift/çift tıklama, eşya/işaretçi senkronizasyonu, yetki değişikliği, karşılıklı izleyici gizleme ve terfi, TAB/MSN ile birlikte pano/liste/sohbet, renk ve Türkçe metin taşmaları bekliyor. Komut tetikleyicileri ve sohbet şablonları dosyadan yönetilir. Sunum sahipliği açılışta uygulanır.
 
 Worker doğrulaması `mvn -B -o clean package` ile 72 test çalıştırdı. Önceki 64 test ve inceleme düzeltmelerine eklenen 8 regresyon testi geçti. Hata, başarısız test veya atlama yok.
+
+Stage 4 ile toplam istatistikler asenkron UUID önbelleğinden gelir. İlk yükleme ve kesinti durumları için `%paintball_stats_status%` alanı vardır. [Stage 4 kalıcılık](stage4-persistence.md)

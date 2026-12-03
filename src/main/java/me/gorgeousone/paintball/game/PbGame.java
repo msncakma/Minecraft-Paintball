@@ -1,5 +1,6 @@
 package me.gorgeousone.paintball.game;
 
+import me.gorgeousone.paintball.PaintballPlugin;
 import me.gorgeousone.paintball.CommandTrigger;
 import me.gorgeousone.paintball.GameBoard;
 import me.gorgeousone.paintball.Message;
@@ -10,6 +11,8 @@ import me.gorgeousone.paintball.equipment.SlotClickEvent;
 import me.gorgeousone.paintball.kit.KitType;
 import me.gorgeousone.paintball.kit.PbKitHandler;
 import me.gorgeousone.paintball.menu.Presentation;
+import me.gorgeousone.paintball.stats.EventSnapshot;
+import me.gorgeousone.paintball.stats.StatsService;
 import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.team.TeamType;
 import me.gorgeousone.paintball.util.SoundUtil;
@@ -61,9 +64,16 @@ public class PbGame {
 	private int elapsedTicks;
 	private BukkitRunnable clock;
 	private boolean paused;
-	private int spectatorCount;
+	private final Set<UUID> spectators = new HashSet<>();
 	private String sessionLine = "";
 	private RoundResult result;
+	private StatsService.Ticket persistenceTicket;
+	private UUID eventId, eventSession;
+	private String eventLobby;
+	private long eventStarted;
+	private Set<UUID> participants = Set.of();
+	private Map<UUID, TeamType> initialTeams = Map.of();
+	private final Set<UUID> departed = new HashSet<>();
 
 	static final class RoundResult {
 		private final GameStats stats;
@@ -71,15 +81,20 @@ public class PbGame {
 		private final UUID individualWinner;
 		private final List<UUID> winners;
 		private final List<UUID> losers;
+		private final Map<TeamType, Integer> finalScores;
+		private final String outcomeLabel;
 		private boolean rewardsDispatched;
 
 		RoundResult(GameStats stats, TeamType teamWinner, UUID individualWinner,
-		            List<UUID> winners, List<UUID> losers) {
+		            List<UUID> winners, List<UUID> losers, Map<TeamType, Integer> finalScores,
+		            String outcomeLabel) {
 			this.stats = stats.snapshot();
 			this.teamWinner = teamWinner;
 			this.individualWinner = individualWinner;
 			this.winners = List.copyOf(winners);
 			this.losers = List.copyOf(losers);
+			this.finalScores = Map.copyOf(finalScores);
+			this.outcomeLabel = outcomeLabel;
 		}
 
 		public GameStats stats() { return stats; }
@@ -100,6 +115,7 @@ public class PbGame {
 	private final Set<Projectile> projectiles = new HashSet<>();
 	
 	private GameStats gameStats;
+	private final Map<UUID, String> roundNames = new HashMap<>();
 
 	public PbGame(
 			JavaPlugin plugin,
@@ -153,6 +169,7 @@ public class PbGame {
 		if (!players.remove(playerId)) {
 			return;
 		}
+		if (persistenceTicket != null && participants.contains(playerId)) departed.add(playerId);
 		Player player = Bukkit.getPlayer(playerId);
 
 		PbTeam team = combatGroup(playerId);
@@ -302,13 +319,55 @@ public class PbGame {
 
 	void start(PbArena arenaToPlay, Map<UUID, TeamType> assignment, RoundRules profile, int maxHealthPoints,
 	           Map<TeamType, List<Location>> spawns, Consumer<Player> onReserved) {
-		if (state != GameState.LOBBYING) throw new IllegalStateException(Message.LOBBY_RUNNING.format());
-		arenaToPlay.reserve();
+		start(arenaToPlay, assignment, profile, maxHealthPoints, spawns, onReserved, "", null);
+	}
+
+	void start(PbArena arenaToPlay, Map<UUID, TeamType> assignment, RoundRules profile, int maxHealthPoints,
+	           Map<TeamType, List<Location>> spawns, Consumer<Player> onReserved, String lobby, UUID session) {
+		start(arenaToPlay, assignment, profile, maxHealthPoints, spawns, onReserved, lobby, session, null, () -> {});
+	}
+
+	void start(PbArena arenaToPlay, Map<UUID, TeamType> assignment, RoundRules profile, int maxHealthPoints,
+	           Map<TeamType, List<Location>> spawns, Consumer<Player> onReserved, String lobby, UUID session,
+	           StatsService.Ticket reserved, Runnable onArenaReserved) {
+		StatsService.Ticket ticket = reserved;
+		try {
+			if (state != GameState.LOBBYING) throw new IllegalStateException(Message.LOBBY_RUNNING.format());
+			StatsService stats = plugin instanceof PaintballPlugin ? ((PaintballPlugin) plugin).stats() : null;
+			if (ticket == null && stats != null) {
+				ticket = stats.reserve();
+				if (ticket == null) throw new IllegalStateException("İstatistik yazımı bekleniyor. Biraz sonra tekrar deneyin.");
+			}
+			arenaToPlay.reserve();
+		} catch (RuntimeException e) {
+			if (ticket != null) ticket.cancel();
+			throw e;
+		}
+		try {
+			onArenaReserved.run();
+		} catch (RuntimeException e) {
+			if (ticket != null) ticket.cancel();
+			clean("arena reset", arenaToPlay::resetSchemAfterRound);
+			throw e;
+		}
+		persistenceTicket = ticket;
+		eventId = UUID.randomUUID();
+		eventStarted = System.currentTimeMillis();
+		eventLobby = lobby;
+		eventSession = session;
+		participants = Set.copyOf(players);
+		initialTeams = Map.copyOf(assignment);
+		departed.clear();
+		if (ticket != null) {
+			ticket.checkpointStart(new EventSnapshot(eventId, eventSession, "ROUND", eventLobby, profile.mode().name(),
+					arenaToPlay.getName(), "ABORTED", null, null, eventStarted, EventSnapshot.UNKNOWN_END,
+					0, -1, -1, new GameStats().persistenceRows(participants, initialTeams, departed, false, false)));
+		}
 		rules = profile;
 		roundSpawns = spawns;
 		teamScores.clear();
 		elapsedTicks = 0;
-		spectatorCount = 0;
+		spectators.clear();
 		rosterInterrupted = false;
 		result = null;
 		playedArena = arenaToPlay;
@@ -337,6 +396,7 @@ public class PbGame {
 			gameStats = new GameStats();
 			allPlayers(p -> {
 				Message.MAP_ANNOUNCE.send(p, ChatColor.WHITE + arenaToPlay.getSpacedName() + StringUtil.MSG_COLOR);
+				roundNames.put(p.getUniqueId(), p.getName());
 				gameStats.addPlayer(p.getUniqueId(), kitHandler.getKitType(p.getUniqueId()));
 			});
 			updateRankings();
@@ -370,24 +430,24 @@ public class PbGame {
 
 	void addSpectatorBoard(Player player) {
 		gameBoard.addPlayer(player);
-		spectatorCount++;
+		spectators.add(player.getUniqueId());
 		updateSpectators();
 	}
 
 	void removeSpectatorBoard(Player player) {
 		if (gameBoard == null) return;
 		gameBoard.removePlayer(player);
-		spectatorCount = Math.max(0, spectatorCount - 1);
+		spectators.remove(player.getUniqueId());
 		updateSpectators();
 	}
 
 	private void updateSpectators() {
-		gameBoard.setLine(12, "İzleyici " + spectatorCount);
+		gameBoard.setLine(12, "İzleyici " + spectators.size());
 		gameBoard.setLine(6, "Katılımcı " + size());
 	}
 
 	private void createScoreboard() {
-		gameBoard = new GameBoard(15);
+		gameBoard = new GameBoard(15, !rules.freeForAll());
 		gameBoard.setTitle(Presentation.BRAND);
 		allPlayers(p -> gameBoard.addPlayer(p));
 		setSessionLine(sessionLine);
@@ -485,6 +545,35 @@ public class PbGame {
 			int comparison = Integer.compare(teamScore(ember), teamScore(ice));
 			completeRound(comparison == 0 ? null : comparison > 0 ? ember : ice, null);
 		}
+	}
+
+	/** Immutable sidebar data captured on the main thread. */
+	public static final class RoundPresentation {
+		private final String score;
+		private final String outcome;
+		private final List<String> top;
+
+		private RoundPresentation(String score, String outcome, List<String> top) {
+			this.score = score;
+			this.outcome = outcome;
+			this.top = List.copyOf(top);
+		}
+
+		public String score() { return score; }
+		public String outcome() { return outcome; }
+		public List<String> top() { return top; }
+	}
+
+	public RoundPresentation roundPresentation() {
+		if (gameStats == null) return new RoundPresentation("", "", List.of());
+		String score = rules.freeForAll() ? "Eleme sınırı " + rules.scoreLimit()
+				: (rules.respawns() ? "Skor " : "Hayatta ") + "Ember " + persistedScore(TeamType.EMBER)
+				+ " · Ice " + persistedScore(TeamType.ICE) + (rules.respawns() ? " / " + rules.scoreLimit() : "");
+		GameStats stats = result == null ? gameStats : result.stats();
+		List<String> top = stats.rankedPlayers(3).stream().map(id ->
+				stats.rank(id) + ". " + roundNames.getOrDefault(id, id.toString().substring(0, 8))
+						+ " " + stats.getKills(id) + "/" + stats.getDeaths(id)).collect(Collectors.toList());
+		return new RoundPresentation(score, outcomeLine(), top);
 	}
 
 	private int teamScore(PbTeam team) {
@@ -653,22 +742,31 @@ public class PbGame {
 		teamWinners.forEach(gameStats::setWin);
 		if (individualWinner != null) gameStats.setWin(individualWinner);
 		Collection<UUID> winners = individualWinner == null ? teamWinners : List.of(individualWinner);
+		String label = individualWinner != null ? playerName(individualWinner)
+				: winner != null ? winner.getType().displayName : "Berabere";
 		RoundResult completed = new RoundResult(gameStats, winner == null ? null : winner.getType(), individualWinner,
-				onlineRecipients(winners), loser == null ? List.of() : onlineRecipients(loser.getPlayers()));
+				onlineRecipients(winners), loser == null ? List.of() : onlineRecipients(loser.getPlayers()),
+				Map.of(TeamType.EMBER, persistedScore(TeamType.EMBER), TeamType.ICE, persistedScore(TeamType.ICE)), label);
 		result = completed;
-		String label = winner != null ? winner.getType().displayName
-				: individualWinner != null ? playerName(individualWinner) : "Berabere";
-		List<UUID> ranked = gameStats.rankedPlayers(Integer.MAX_VALUE);
-		List<String> lines = ranked.stream().map(this::formatRank).collect(Collectors.toList());
 		long round = roundId;
 		try {
-			clean("round statistics", () -> completed.stats().save(plugin));
-			allPlayers(p -> {
+			persistRound(completed);
+			updateAliveScores();
+			List<String> lines = completed.stats().rankedPlayers(Integer.MAX_VALUE).stream()
+					.map(id -> formatRank(completed.stats(), id)).collect(Collectors.toList());
+			Consumer<Player> announce = p -> {
 				p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .5f, 1f);
-				p.sendTitle(Message.UI_TITLE_WINNER.format(label + ChatColor.WHITE), "");
-				p.sendMessage(ChatColor.GOLD + "Tur sonucu — " + label);
+				p.sendTitle(Message.UI_TITLE_WINNER.format(completed.outcomeLabel + ChatColor.WHITE), "");
+				p.sendMessage(ChatColor.GOLD + "Tur sonucu — " + completed.outcomeLabel);
+				p.sendMessage(ChatColor.GOLD + "Tüm katılımcılar (K/D)");
 				lines.forEach(p::sendMessage);
-			});
+			};
+			List<UUID> observers = List.copyOf(spectators);
+			allPlayers(announce);
+			for (UUID id : observers) {
+				Player observer = Bukkit.getPlayer(id);
+				if (observer != null && spectators.contains(id)) announce.accept(observer);
+			}
 		} finally {
 			if (round == roundId) scheduleRestart();
 		}
@@ -716,6 +814,31 @@ public class PbGame {
 		}
 	}
 
+	private void persistRound(RoundResult completed) {
+		if (persistenceTicket == null) return;
+		boolean finished = completed != null;
+		GameStats stats = finished ? completed.stats() : gameStats == null ? new GameStats() : gameStats;
+		TeamType winningTeam = finished ? completed.teamWinner() : null;
+		EventSnapshot snapshot = new EventSnapshot(eventId, eventSession, "ROUND", eventLobby, rules.mode().name(),
+				playedArena.getName(), finished ? "COMPLETED" : "ABORTED",
+				winningTeam == null || rules.freeForAll() ? null : winningTeam.name(),
+				finished ? completed.individualWinner() : null, eventStarted, System.currentTimeMillis(),
+				finished ? 1 : 0, persistedScore(TeamType.EMBER), persistedScore(TeamType.ICE),
+				stats.persistenceRows(participants, initialTeams, departed, false, finished));
+		persistenceTicket.submit(snapshot);
+		persistenceTicket = null;
+	}
+
+	String outcomeLine() {
+		return result == null ? "" : "Tur sonucu — " + result.outcomeLabel;
+	}
+
+	private int persistedScore(TeamType team) {
+		if (result != null) return result.finalScores.get(team);
+		if (rules.freeForAll()) return 0;
+		return rules.respawns() ? teamScores.getOrDefault(team, 0) : teams.get(team).getAlivePlayers().size();
+	}
+
 	private void finishRound() {
 		cleanupRound();
 		onGameEnd.run();
@@ -724,6 +847,7 @@ public class PbGame {
 	private void cleanupRound() {
 		if (playedArena == null || cleaningRound) return;
 		PbArena arena = playedArena;
+		persistRound(result);
 		cleaningRound = true;
 		roundId++;
 		state = GameState.OVER;
@@ -740,6 +864,8 @@ public class PbGame {
 		GameBoard board = gameBoard;
 		gameBoard = null;
 		gameStats = null;
+		roundNames.clear();
+		spectators.clear();
 		List<Projectile> remainingProjectiles = List.copyOf(projectiles);
 		projectiles.clear();
 		try {
@@ -773,17 +899,17 @@ public class PbGame {
 		return name == null ? id.toString().substring(0, 8) : name;
 	}
 
-	private String formatRank(UUID id) {
-		return ChatColor.GRAY + "" + gameStats.rank(id) + ". " + ChatColor.WHITE + playerName(id)
-				+ ChatColor.YELLOW + " " + gameStats.getKills(id) + "/" + gameStats.getDeaths(id);
+	private String formatRank(GameStats stats, UUID id) {
+		return ChatColor.GRAY + "" + stats.rank(id) + ". " + ChatColor.WHITE + playerName(id)
+				+ ChatColor.YELLOW + " " + stats.getKills(id) + "/" + stats.getDeaths(id);
 	}
 
 	private void updateRankings() {
-		gameBoard.setLine(5, ChatColor.GOLD + "İlk 3 (E/D)");
+		gameBoard.setLine(5, ChatColor.GOLD + "Tüm katılımcılar · İlk3(K/D)");
 		List<UUID> ranked = gameStats.rankedPlayers(3);
 		for (int i = 0; i < ranked.size(); i++) {
 			int line = 4 - i;
-			gameBoard.setLine(line, formatRank(ranked.get(i)) + StringUtil.pad(line));
+			gameBoard.setLine(line, formatRank(gameStats, ranked.get(i)) + StringUtil.pad(line));
 		}
 	}
 
@@ -791,15 +917,16 @@ public class PbGame {
 		if (gameBoard == null) return;
 		updateSpectators();
 		gameBoard.setLine(15, roundStateLabel() + " · " + remainingSeconds() + " sn");
+		if (result != null) gameBoard.setLine(9, outcomeLine() + StringUtil.pad(9));
 		if (rules.freeForAll()) {
 			gameBoard.setLine(7, "Skor sınırı " + rules.scoreLimit());
 			return;
 		}
 		int line = RANKING_LINES + 2;
 		for (TeamType type : TeamType.values()) {
-			PbTeam team = teams.get(type);
-			String score = rules.respawns() ? "Skor " + teamScore(team) + "/" + rules.scoreLimit()
-					: Message.UI_ALIVE_PLAYERS.format(team.getAlivePlayers().size());
+			int teamScore = persistedScore(type);
+			String score = rules.respawns() ? "Skor " + teamScore + "/" + rules.scoreLimit()
+					: Message.UI_ALIVE_PLAYERS.format(teamScore);
 			gameBoard.setLine(line, score + StringUtil.pad(line));
 			line += 3;
 		}

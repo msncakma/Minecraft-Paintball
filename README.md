@@ -13,7 +13,7 @@ https://www.spigotmc.org/resources/minecraft-paintball.109438/
 
 ### Oyuncu ve yönetim menüleri
 
-- `/pb`, `/pb menu` ve `/pb menü` oyuncu sandığını açar. Türkçe kök takma adı `/boyatopu`. `/pb yardım` oyun modlarını ve geç izlemeyi açıklar. Katılım için önce lobinin dünyasına git. Arena oyu tek turda, arena rotasyonu ise seride kullanılır.
+- `/pb`, `/pb menu` ve `/pb menü` oyuncu sandığını açar. Türkçe kök takma adı `/boyatopu`. `/pb yardım` oyun modlarını ve geç izlemeyi açıklar. Komut veya oyuncu menüsü, gerekirse katılımdan önce seni lobinin dünyasına götürür. Arena oyu tek turda, arena rotasyonu ise seride kullanılır.
 - `/pb menü yönetim` veya `/pb menu admin` lobi seçimini açar. `paintball.configure` tur, kadro, rotasyon, profiller ve genel ayarlar içindir. `paintball.moderator` tek tur/seri başlatma, durum, duraklatma, devam ve durdurma içindir. `/pb session configure` için `paintball.configure` yeterlidir. Takımlı modlarda yönetim menüsündeki **Tek tur başlat · Rastgele takımlar** seçeneği kadroyu yalnız o tur için karıştırır.
 - Sayısal kutular oyunda kullanılan sınırlandırılmış değeri gösterir. **Sol tık artırır**, **sağ tık azaltır**. Takımlı modlarda 1v1, 2v2 ve 3v3 hazır düğmeleri vardır. Takım başına 0 esnek kadro, 1–64 tam NvN kadrodur. FFA takım boyutu 0 kullanır. Tam kadro büyütülürken kapasite gerekiyorsa yukarı çıkar. Arena rotasyonunda bağlı arenayı sol tıkla bir sıra öne al, sağ tıkla çıkarma onayını aç.
 - Üç lobi profili tur ve oturum ayarlarını saklar. Dolu yuva sol tıkla uygulanır, sağ tıkla üzerine yazılır. Bozuk yuva günlükte belirtilir ve boş olarak açılır. Varsayılanları yükleme arena bağlarını ve kayıtlı yuvaları korur. Genel ve silah ayarları her lobi için ortak varsayılanlardır. Genel ayarlar veya `/pb reload` uygulanmadan önce bütün geri sayımların, turların ve oturumların bitmesi gerekir. Genel minimum düşerse bağlı arenası ve yeterli kadrosu olan boşta lobiler geri sayıma girer. Dosyadan yeniden okuma, ayarları ve dil dosyasını kapsar. Lobi ve arena kayıtları açılışta okunur.
@@ -42,11 +42,21 @@ A team size of `0` gives a flexible roster and is required in DM. Set `1`, `2`, 
 
 Profiles can also be specified under a lobby in `lobbies.yml`. Set `round.mode`, `team-size`, `capacity`, `score-limit`, `seconds`, `respawn-seconds` and `protection-seconds` within `round`. Set `rounds`, `intermission-seconds` and `team-policy` within `session`. Rotation order follows the `arenas` list. An unconfigured lobby uses flexible elimination with a 300-second clock. Explicit sessions default to three rounds, a ten-second intermission and `preserve`.
 
-Round and session rankings use eliminations descending, deaths ascending, and shared competition ranks (1, 1, 3). Session rankings aggregate completed rounds in memory. Team session results use round wins, with tied totals producing a draw. DM has individual results only. Existing YAML player totals update once per completed round and keep the kills and deaths of players who left. Reward recipients are the eligible online players at the moment the result is decided. Commands run once when the result display ends or the completed round is stopped. A recipient who leaves Paintball can still receive the reward while online. Players offline when their reward is dispatched are skipped. Rejoining cannot add a recipient or replay a skipped reward. Stopping an unfinished round records no result and runs no end or reward commands.
+Round and session rankings use eliminations descending, deaths ascending, and shared competition ranks (1, 1, 3). Session rankings aggregate completed rounds. Team session results use round wins, with tied totals producing a draw. DM has individual results only. Lifetime totals count each completed round once, including the kills and deaths of participants who left. Reward recipients are the eligible online players at the moment the result is decided. Commands run once when the result display ends or the completed round is stopped. A recipient who leaves Paintball can still receive the reward while online. Players offline when their reward is dispatched are skipped. Rejoining cannot add a recipient or replay a skipped reward. Stopping an unfinished round records an aborted round and runs no end or reward commands.
+
+## İstatistik kalıcılığı
+
+Varsayılan `persistence.backend: local` ile turlar, oturumlar ve sonuçlar kimlik bilgisi gerektirmeden eklentinin `persistence/local/` dizinine yazılır. MariaDB kullanan kurulumlar `persistence.backend: mariadb` seçer ve bağlantı ayarlarını sunucu sürecinin ortamından verir. Komut, oyuncu menüsü ve PAPI aynı UUID önbelleğini kullanır. `/pb stats` kendi istatistiğini, `/pb stats <uuid>` çevrimdışı oyuncuyu gösterir. Çevrimiçi oyuncu adı da kullanılabilir. İlk istekte yükleniyor durumu çıkarsa biraz sonra tekrar aç.
+
+Eski YAML toplamları açık onayla kopyalardan içe alınabilir. Kurulum, kesinti davranışı, işçi doğrulaması ve SQL raporları [Stage 4 kalıcılık notlarında](docs/stage4-persistence.md).
 
 ## Player recovery and arena cleanup
 
-Place the lobby and its arena team spawns in the same world. Players travel there using the server's normal world navigation before running `/pb join <lobby>`. Paintball blocks cross-world teleports and portals while it owns the session inventory. The plugin keeps one inventory snapshot per player and has no integration with other plugins' inventory stores.
+Place the lobby and its arena spawns in the same world. The player menu and `/pb join <lobby>` share the same entry flow. From another world, Paintball checks admission eligibility, then uses a normal Bukkit teleport to the lobby spawn so server world-change hooks can run. On the next server tick it checks the pending request, online UUID, destination world, and target lobby state before running the usual admission checks and taking the snapshot. Same-world entry runs immediately. Paintball blocks cross-world teleports and portals while it owns the session inventory.
+
+Each player can have one pending transfer. A cancelled teleport leaves inventory and membership untouched. `/pb leave`, disconnect, and plugin shutdown cancel pending admission. A changed or removed lobby can invalidate the request. If the transfer already moved the player, cancelling admission leaves them at their current location.
+
+The snapshot belongs to the world where admission occurs. If the configured exit is in another world, recovery uses the snapshot origin. The next-tick handoff gives synchronous Bukkit world-change hooks time to finish. Inventory plugins that apply profiles asynchronously or on later ticks need explicit coordination before they can be used safely with this flow. The world transfer, snapshot, and admission do not form a crash-atomic operation.
 
 Paintball writes a UUID-named snapshot under `backups/inventory/` before admission changes the player's state. Leave, disconnect, and lobby closure attempt a synchronous restore. If the return teleport is cancelled or the restore fails, the player leaves the Paintball roster and the backup remains. Use `/pb leave` to retry. If the original world is loaded and you are already in it, use `/pb leave --here` to recover at your current location without a teleport. Recover before collecting new items because the snapshot replaces the current inventory. Existing name-prefixed backups work when there is one matching file. Backups without a recorded origin use their legacy exit and cannot use `--here`.
 
@@ -66,3 +76,7 @@ Don't forget to give the project a star! Thanks again!
 3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
 4. Push to the Branch (`git push origin feature/AmazingFeature`)
 5. Open a Pull Request
+
+## Event deployment
+
+The [Stage 7 handoff](docs/stage7-event-deployment.md) covers private configuration staging, worker checks, rollback and real-client acceptance for the Paintball event server.

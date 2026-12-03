@@ -61,7 +61,8 @@ public class GameJoinCommand extends ArgCommand {
 			}
 		}
 		try {
-			lobby.joinPlayer(player);
+			// Moderators can select the target. Entry still checks the target's play permission.
+			lobbyHandler.enterLobby(player, lobby);
 		} catch (IllegalArgumentException | IllegalStateException e) {
 			player.sendMessage(e.getMessage());
 		}

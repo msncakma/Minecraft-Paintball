@@ -1,21 +1,20 @@
 package me.gorgeousone.paintball.game;
 
 import me.gorgeousone.paintball.kit.KitType;
-import me.gorgeousone.paintball.util.ConfigUtil;
-import org.bukkit.Bukkit;
-import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.plugin.java.JavaPlugin;
+import me.gorgeousone.paintball.stats.EventSnapshot;
+import me.gorgeousone.paintball.team.TeamType;
 
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.stream.Collectors;
-import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
- * Class to keep track of the stats of a game and save them to the player's stats file after the game is over.
+ * Tracks gameplay counters and produces immutable persistence rows.
  */
 public class GameStats {
 	
@@ -26,6 +25,9 @@ public class GameStats {
 	private final HashMap<UUID, Integer> deaths;
 	private final HashMap<UUID, Integer> revives;
 	private final HashMap<UUID, Boolean> isWin;
+	private final Map<UUID, Integer> games = new HashMap<>();
+	private final Map<UUID, Integer> wins = new HashMap<>();
+	private final Map<UUID, Map<String, EventSnapshot.Gun>> aggregateGuns = new HashMap<>();
 	
 	public GameStats() {
 		playerGuns = new HashMap<>();
@@ -97,6 +99,18 @@ public class GameStats {
 		return copy;
 	}
 
+	void recordCompletedRound(GameStats round) {
+		accumulate(round);
+		for (UUID id : round.playerGuns.keySet()) {
+			games.merge(id, 1, Integer::sum);
+			if (Boolean.TRUE.equals(round.isWin.get(id))) wins.merge(id, 1, Integer::sum);
+			String gun = round.playerGuns.get(id).name().toLowerCase(Locale.ROOT);
+			aggregateGuns.computeIfAbsent(id, ignored -> new HashMap<>()).merge(gun,
+					new EventSnapshot.Gun(1, round.shotsFired.get(id), round.bulletHits.get(id)),
+					(a, b) -> new EventSnapshot.Gun(a.uses + b.uses, a.shots + b.shots, a.hits + b.hits));
+		}
+	}
+
 	void accumulate(GameStats round) {
 		for (UUID id : round.playerGuns.keySet()) {
 			addPlayer(id, round.playerGuns.get(id));
@@ -113,33 +127,22 @@ public class GameStats {
 		isWin.put(playerId, true);
 	}
 	
-	public void save(JavaPlugin plugin) {
-		for (UUID playerId : playerGuns.keySet()) {
-			updatePlayerStats(playerId, plugin);
-		}
-	}
-	
-	private void updatePlayerStats(UUID playerId, JavaPlugin plugin) {
-		String filePath = "player_stats/" + Bukkit.getOfflinePlayer(playerId).getName() + playerId;
-		YamlConfiguration statsConfig = ConfigUtil.loadConfig(filePath, "player_stats", plugin);
-		Map<String, Integer> statsToAdd = new LinkedHashMap<>();
-		
-		String gunKey = "gun-stats." + playerGuns.get(playerId).name().toLowerCase().replace("_", "-");
-		statsToAdd.put("games-played", 1);
-		statsToAdd.put("games-won", isWin.get(playerId) ? 1 : 0);
-		statsToAdd.put("kills", kills.get(playerId));
-		statsToAdd.put("deaths", deaths.get(playerId));
-		statsToAdd.put("revives", revives.get(playerId));
-		statsToAdd.put(gunKey + ".times-used", 1);
-		statsToAdd.put(gunKey + ".shots-fired", shotsFired.get(playerId));
-		statsToAdd.put(gunKey + ".bullet-hits", bulletHits.get(playerId));
-		
-		for (String key : statsToAdd.keySet()) {
-			statsConfig.set(key, statsConfig.getInt(key) + statsToAdd.get(key));
-		}
-		ConfigUtil.saveConfig(statsConfig, filePath, plugin);
-		if (plugin instanceof me.gorgeousone.paintball.PaintballPlugin) {
-			((me.gorgeousone.paintball.PaintballPlugin) plugin).refreshPresentationStats(playerId);
-		}
+	List<EventSnapshot.Participant> persistenceRows(Set<UUID> history, Map<UUID, TeamType> teams,
+	                                               Set<UUID> departed, boolean session, boolean completed) {
+		return history.stream().sorted().map(id -> {
+			TeamType team = teams.get(id);
+			KitType kit = playerGuns.get(id);
+			int played = session ? games.getOrDefault(id, 0) : completed && kit != null ? 1 : 0;
+			int won = session ? wins.getOrDefault(id, 0) : Boolean.TRUE.equals(isWin.get(id)) ? 1 : 0;
+			Map<String, EventSnapshot.Gun> guns = Map.of();
+			if (session) {
+				guns = aggregateGuns.getOrDefault(id, Map.of());
+			} else if (kit != null) {
+				guns = Map.of(kit.name().toLowerCase(Locale.ROOT), new EventSnapshot.Gun(played,
+						shotsFired.get(id), bulletHits.get(id)));
+			}
+			return new EventSnapshot.Participant(id, team == null ? null : team.name(), departed.contains(id),
+					played, won, getKills(id), getDeaths(id), revives.getOrDefault(id, 0), guns);
+		}).collect(Collectors.toList());
 	}
 }

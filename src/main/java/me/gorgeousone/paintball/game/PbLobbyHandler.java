@@ -6,17 +6,20 @@ import me.gorgeousone.paintball.arena.PbArena;
 import me.gorgeousone.paintball.arena.PbArenaHandler;
 import me.gorgeousone.paintball.kit.PbKitHandler;
 import me.gorgeousone.paintball.menu.PaintballMenus;
+import me.gorgeousone.paintball.menu.Presentation;
 import me.gorgeousone.paintball.team.PbTeam;
 import me.gorgeousone.paintball.util.ConfigUtil;
 import me.gorgeousone.paintball.util.ItemUtil;
 import me.gorgeousone.paintball.util.StringUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.util.Collection;
 import java.util.HashMap;
@@ -37,7 +40,23 @@ public class PbLobbyHandler {
 	private final PbKitHandler kitHandler;
 	private final CommandTrigger commandTrigger;
 	private final Map<String, PbLobby> lobbies;
+	private final Map<UUID, PendingEntry> pendingEntries = new HashMap<>();
 	private boolean closing;
+
+	// The request object is the token. It owns no player state or Player reference.
+	private static final class PendingEntry {
+		private final PbLobby lobby;
+		private final World world;
+		private final List<?> lobbyState;
+		private BukkitTask task;
+		private boolean cancelled;
+
+		private PendingEntry(PbLobby lobby, World world) {
+			this.lobby = lobby;
+			this.world = world;
+			this.lobbyState = lobby.entryState();
+		}
+	}
 	
 	public PbLobbyHandler(JavaPlugin plugin, PbKitHandler kitHandler, CommandTrigger commandTrigger) {
 		this.plugin = plugin;
@@ -49,6 +68,10 @@ public class PbLobbyHandler {
 	
 	public void setMenus(PaintballMenus menus) {
 		this.menus = menus;
+	}
+
+	public void closeMenu(Player player) {
+		if (menus != null) menus.closeMenu(player);
 	}
 
 	void openKit(Player player, PbLobby lobby) {
@@ -106,6 +129,76 @@ public class PbLobbyHandler {
 		ConfigUtil.saveConfig(backupConfig, "lobbies", plugin);
 	}
 	
+	/**
+	 * Starts entry on the server thread. Only PbLobby.joinPlayer takes inventory ownership.
+	 */
+	public void enterLobby(Player player, PbLobby lobby) {
+		UUID id = player.getUniqueId();
+		if (closing) throw new IllegalStateException("Paintball kapanıyor.");
+		checkPlayPermission(player);
+		if (getLobby(lobby.getName()) != lobby) {
+			throw new IllegalStateException(Message.LOBBY_MISSING.format(lobby.getName()));
+		}
+		if (pendingEntries.containsKey(id)) {
+			throw new IllegalStateException("Paintball katılım geçişi zaten devam ediyor.");
+		}
+		Location destination = lobby.getJoinSpawn().clone();
+		World world = destination.getWorld();
+		if (player.getWorld().equals(world)) {
+			lobby.joinPlayer(player);
+			return;
+		}
+
+		lobby.validateAdmission(id);
+		if (ItemUtil.hasPlayerBackup(player, plugin)) {
+			throw new IllegalStateException("Önce /pb leave ile Paintball envanter yedeğini geri yükle.");
+		}
+		PendingEntry entry = new PendingEntry(lobby, world);
+		pendingEntries.put(id, entry);
+		try {
+			boolean teleported = player.teleport(destination);
+			if (entry.cancelled || pendingEntries.get(id) != entry || !player.isOnline()) return;
+			if (!teleported) throw new IllegalStateException("Paintball dünyasına geçiş iptal edildi.");
+			entry.task = Bukkit.getScheduler().runTask(plugin, () -> finishEntry(id, entry));
+		} finally {
+			if (entry.task == null) pendingEntries.remove(id, entry);
+		}
+	}
+
+	private void finishEntry(UUID id, PendingEntry entry) {
+		if (!pendingEntries.remove(id, entry) || entry.cancelled || closing) return;
+		Player player = Bukkit.getPlayer(id);
+		if (player == null || !player.isOnline()) return;
+		PbLobby lobby = entry.lobby;
+		if (!entry.world.equals(player.getWorld()) || getLobby(lobby.getName()) != lobby
+				|| !entry.lobbyState.equals(lobby.entryState())) {
+			player.sendMessage("Paintball katılımı kesildi. Tekrar katılmayı dene.");
+			return;
+		}
+		try {
+			checkPlayPermission(player);
+			lobby.joinPlayer(player);
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			player.sendMessage(e.getMessage());
+		}
+	}
+
+	private void checkPlayPermission(Player player) {
+		if (!player.hasPermission("paintball.play")) throw new IllegalStateException(Presentation.NO_ACCESS);
+	}
+
+	public boolean cancelPendingEntry(UUID id) {
+		PendingEntry entry = pendingEntries.get(id);
+		if (entry == null || entry.cancelled) return false;
+		entry.cancelled = true;
+		if (entry.task != null) {
+			pendingEntries.remove(id, entry);
+			entry.task.cancel();
+		}
+		// While teleport hooks are on the stack, keep the cancelled token until teleport returns.
+		return true;
+	}
+
 	public PbLobby getLobby(String lobbyName) {
 		return lobbies.getOrDefault(lobbyName, null);
 	}
@@ -235,6 +328,8 @@ public class PbLobbyHandler {
 
 	public void closeLobbies() {
 		closing = true;
+		for (UUID id : List.copyOf(pendingEntries.keySet())) cancelPendingEntry(id);
+		pendingEntries.clear();
 		for (PbLobby lobby : List.copyOf(lobbies.values())) {
 			try {
 				lobby.reset();

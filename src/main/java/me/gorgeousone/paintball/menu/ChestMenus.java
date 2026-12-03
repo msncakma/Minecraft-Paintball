@@ -56,7 +56,7 @@ final class ChestMenus implements Listener {
                 || !(event.getWhoClicked() instanceof Player)) return;
         Player player = (Player) event.getWhoClicked();
         nextTick.accept(() -> {
-            if (!player.isOnline() || player.getOpenInventory().getTopInventory() != menu.inventory) return;
+            if (!player.isOnline() || !menu.isCurrentView(player)) return;
             try {
                 menu.activate(player, slot, click);
             } catch (IllegalArgumentException | IllegalStateException e) {

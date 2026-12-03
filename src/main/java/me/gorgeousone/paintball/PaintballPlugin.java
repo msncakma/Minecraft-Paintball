@@ -19,10 +19,13 @@ import me.gorgeousone.paintball.command.game.GameJoinCommand;
 import me.gorgeousone.paintball.command.game.GameLeaveCommand;
 import me.gorgeousone.paintball.command.game.GameStartCommand;
 import me.gorgeousone.paintball.command.game.PlayerStatsCommand;
+import me.gorgeousone.paintball.command.game.StatsMigrationCommand;
 import me.gorgeousone.paintball.command.game.SessionCommand;
 import me.gorgeousone.paintball.command.game.MenuCommand;
+import me.gorgeousone.paintball.glow.TeammateGlow;
 import me.gorgeousone.paintball.menu.PaintballMenus;
 import me.gorgeousone.paintball.papi.PresentationSnapshots;
+import me.gorgeousone.paintball.stats.StatsService;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import java.util.List;
@@ -69,7 +72,9 @@ public final class PaintballPlugin extends JavaPlugin {
 	private CommandTrigger commandTrigger;
 	private PaintballMenus menus;
 	private PresentationSnapshots snapshots;
+	private StatsService stats;
 	private Runnable unhookPapi = () -> {};
+	private Runnable stopGlow = () -> {};
 	private long tuningRevision;
 
 	@Override
@@ -87,13 +92,22 @@ public final class PaintballPlugin extends JavaPlugin {
 		reload();
 		ConfigSettings.loadSchemFolder(this, getConfig());
 
+		String backend = getConfig().getString("persistence.backend", "local");
+		if (!List.of("local", "mariadb").contains(backend)) {
+			throw new IllegalArgumentException("persistence.backend: local veya mariadb kullanın.");
+		}
+		String url = backend.equals("mariadb") ? System.getenv().getOrDefault("PAINTBALL_DB_URL", "") : null;
+		stats = new StatsService(getDataFolder().toPath().resolve("persistence"),
+				url, System.getenv("PAINTBALL_DB_USER"), System.getenv("PAINTBALL_DB_PASSWORD"),
+				System.getenv().getOrDefault("PAINTBALL_DB_TLS", "verify-full"), getLogger());
+		getLogger().info("Paintball istatistik deposu: " + backend);
 		loadBackup();
 		ConfigSettings.BUKKIT_SIDEBAR = getConfig().getBoolean("presentation.bukkit-sidebar", true);
 		menus = new PaintballMenus(this, lobbyHandler, arenaHandler, kitHandler);
 		lobbyHandler.setMenus(menus);
-		snapshots = new PresentationSnapshots(this, lobbyHandler);
+		snapshots = new PresentationSnapshots(this, lobbyHandler, stats);
 		getServer().getScheduler().runTaskTimer(this, snapshots::refresh, 0, 5);
-		getLogger().warning("Takım arkadaşı parlaması kapalı: bu pakette doğrulanmış ve sabit sürümlü alıcıya özel paket adaptörü yok.");
+		stopGlow = TeammateGlow.enable(this, lobbyHandler);
 		registerCommands();
 		registerListeners();
 		hookPapi();
@@ -101,10 +115,18 @@ public final class PaintballPlugin extends JavaPlugin {
 	
 	@Override
 	public void onDisable() {
-		if (menus != null) menus.closeMenus();
-		unhookPapi.run();
-		if (snapshots != null) snapshots.clear();
-		if (lobbyHandler != null) lobbyHandler.closeLobbies();
+		try {
+			stopGlow.run();
+			if (menus != null) menus.closeMenus();
+			unhookPapi.run();
+			if (snapshots != null) snapshots.clear();
+		} finally {
+			try {
+				if (lobbyHandler != null) lobbyHandler.closeLobbies();
+			} finally {
+				if (stats != null) stats.close();
+			}
+		}
 	}
 	
 	public void reload() {
@@ -158,8 +180,8 @@ public final class PaintballPlugin extends JavaPlugin {
 		return tuningRevision;
 	}
 
-	public void refreshPresentationStats(java.util.UUID id) {
-		if (snapshots != null) snapshots.refreshStats(id);
+	public StatsService stats() {
+		return stats;
 	}
 
 	/**
@@ -232,6 +254,7 @@ public final class PaintballPlugin extends JavaPlugin {
 		pbCmd.addChild(new SessionCommand(lobbyHandler));
 		pbCmd.addChild(new GameLeaveCommand(lobbyHandler));
 		pbCmd.addChild(new PlayerStatsCommand(this));
+		pbCmd.addChild(new StatsMigrationCommand(stats));
 		pbCmd.addChild(new ReloadCommand(this));
 		
 		pbCmd.addChild(new DebugKillCommand(lobbyHandler));

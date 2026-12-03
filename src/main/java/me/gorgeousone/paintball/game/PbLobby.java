@@ -1,5 +1,6 @@
 package me.gorgeousone.paintball.game;
 
+import me.gorgeousone.paintball.PaintballPlugin;
 import me.gorgeousone.paintball.CommandTrigger;
 import me.gorgeousone.paintball.ConfigSettings;
 import me.gorgeousone.paintball.GameBoard;
@@ -12,6 +13,8 @@ import me.gorgeousone.paintball.equipment.SlotClickEvent;
 import me.gorgeousone.paintball.kit.PbKitHandler;
 import me.gorgeousone.paintball.kit.KitType;
 import me.gorgeousone.paintball.menu.Presentation;
+import me.gorgeousone.paintball.stats.EventSnapshot;
+import me.gorgeousone.paintball.stats.StatsService;
 import me.gorgeousone.paintball.team.TeamType;
 import me.gorgeousone.paintball.util.ConfigUtil;
 import me.gorgeousone.paintball.util.ItemUtil;
@@ -138,6 +141,7 @@ public class PbLobby {
 			joinSpawn = previous;
 			throw e;
 		}
+		settingsRevision++;
 	}
 
 	public Location getExitSpawn() {
@@ -153,6 +157,7 @@ public class PbLobby {
 			exitSpawn = previous;
 			throw e;
 		}
+		settingsRevision++;
 	}
 
 	public Equipment getEquip() {
@@ -304,12 +309,13 @@ public class PbLobby {
 				+ " / Buz " + current.teamWins.getOrDefault(TeamType.ICE, 0);
 	}
 
-	/**
-	 * Adds a player to the lobby and teleports them to the join spawn, saves and replaces their inventory.
-	 */
-	public void joinPlayer(Player player) {
-		UUID playerId = player.getUniqueId();
+	List<?> entryState() {
+		return List.of(settingsRevision, game.getRoundId(), game.getState(), session == null ? this : session,
+				session != null && session.paused, session != null && session.waiting, closed, rotating,
+				joinSpawn.clone(), getExitSpawn().clone(), getArenas());
+	}
 
+	Admission validateAdmission(UUID playerId) {
 		PbLobby currentLobby = lobbyHandler.getLobby(playerId);
 		if (currentLobby != null) {
 			throw new IllegalArgumentException(Message.LOBBY_ALREADY_JOINED.format(currentLobby.getName()));
@@ -318,16 +324,29 @@ public class PbLobby {
 			throw new IllegalStateException("Paintball lobisi kapanıyor.");
 		}
 		GameState state = game.getState();
-		long round = game.getRoundId();
 		if (rotating) throw new IllegalStateException("Paintball turu değişiyor. Birazdan tekrar katılabilirsiniz.");
 		Admission admission = admission(state, memberships.size(), 0, (session == null ? getRules() : session.rules).rosterLimit());
 		if (admission == Admission.FULL) {
 			throw new IllegalStateException(Message.LOBBY_FULL.format(name));
 		}
-		boolean spectating = admission == Admission.SPECTATOR;
-		if (spectating && !game.canSpectate()) {
+		if (session != null && session.history.size() >= EventSnapshot.MAX_PARTICIPANTS
+				&& !session.history.contains(playerId)) {
+			throw new IllegalStateException("Oturum katılımcı geçmişi kapasiteye ulaştı.");
+		}
+		if (admission == Admission.SPECTATOR && !game.canSpectate()) {
 			throw new IllegalStateException("Arena hazırlanınca tekrar katılmayı dene.");
 		}
+		return admission;
+	}
+
+	/**
+	 * Admits a player already in the lobby world and saves and replaces their inventory.
+	 */
+	public void joinPlayer(Player player) {
+		UUID playerId = player.getUniqueId();
+		boolean spectating = validateAdmission(playerId) == Admission.SPECTATOR;
+		GameState state = game.getState();
+		long round = game.getRoundId();
 		Location spawn = spectating ? getSpectatorSpawn() : joinSpawn;
 		World world = spawn.getWorld();
 		if (!player.getWorld().equals(world)) {
@@ -354,7 +373,7 @@ public class PbLobby {
 				spectators.add(playerId);
 				Bukkit.getOnlinePlayers().forEach(this::hideSpectatorsFrom);
 				game.addSpectatorBoard(player);
-				player.sendMessage("Maç devam ediyor. İzleyicisin.");
+				player.sendMessage(state == GameState.OVER ? game.outcomeLine() : "Maç devam ediyor. İzleyicisin.");
 			} else {
 				equipment.equip(player);
 				board.addPlayer(player);
@@ -367,6 +386,7 @@ public class PbLobby {
 			checkAdmission(player, membership, state, round, world);
 			if (session != null) {
 				session.roster.add(playerId);
+				session.history.add(playerId);
 				updateLobbyBoard();
 				if (session.waiting && !session.paused && session.rules.acceptsRoster(session.roster.size())) {
 					startIntermission(session.intermissionLeft);
@@ -405,7 +425,7 @@ public class PbLobby {
 		boolean wasSpectator = spectators.remove(id);
 		boolean wasParticipant = game.hasPlayer(id);
 		try {
-			if (session != null) session.roster.remove(id);
+			if (session != null && session.roster.remove(id)) session.departed.add(id);
 			teamQueue.removePlayer(id);
 			mapVoting.removeVote(id);
 			if (wasSpectator) {
@@ -519,6 +539,10 @@ public class PbLobby {
 	}
 
 	private void onCountdownEnd() {
+		if (!persistenceReady()) {
+			countdown.start(2);
+			return;
+		}
 		try {
 			startGame();
 		} catch (IllegalArgumentException | IllegalStateException e) {
@@ -541,14 +565,22 @@ public class PbLobby {
 		}
 		if (compatible.isEmpty()) throw noArena();
 		PbArena arena = mapVoting.pickArena(List.copyOf(compatible.keySet()));
-		launchRound(arena, getRules(), assignment, compatible.get(arena));
+		countdown.cancel();
+		launchRound(arena, getRules(), assignment, compatible.get(arena), null, null, () -> {});
 		teamQueue.clear();
 	}
 
 	public void startSession() {
 		assertCanStart();
 		PbSession created = new PbSession(getRules(), sessionSettings, arenas, game.playerIds());
-		startSessionRound(created, true);
+		try {
+			startSessionRound(created, true);
+		} finally {
+			if (session != created && created.ticket != null) {
+				created.ticket.cancel();
+				created.ticket = null;
+			}
+		}
 	}
 
 	public void pauseSession() {
@@ -576,9 +608,9 @@ public class PbLobby {
 		PbGame.RoundResult completed = game.getResult();
 		if (completed != null) current.record(completed);
 		try {
-			endSession("Oturum yönetici tarafından durduruldu.");
-		} finally {
 			game.stopRound();
+		} finally {
+			endSession("Oturum yönetici tarafından durduruldu.");
 			returnMembers(true);
 		}
 	}
@@ -599,7 +631,21 @@ public class PbLobby {
 		return session;
 	}
 
+	private StatsService stats() {
+		return plugin instanceof PaintballPlugin ? ((PaintballPlugin) plugin).stats() : null;
+	}
+
+	private boolean persistenceReady() {
+		StatsService stats = stats();
+		return stats == null || stats.canStart();
+	}
+
+	private IllegalStateException persistenceBusy() {
+		return new IllegalStateException("İstatistik yazımı bekleniyor. Biraz sonra tekrar deneyin.");
+	}
+
 	private void assertCanStart() {
+		if (!persistenceReady()) throw persistenceBusy();
 		if (closed || game.isRunning() || session != null || rotating) {
 			throw new IllegalStateException("Paintball lobisi yeni başlangıca hazır değil.");
 		}
@@ -634,10 +680,11 @@ public class PbLobby {
 	}
 
 	private void launchRound(PbArena arena, RoundRules profile, Map<UUID, TeamType> assignment,
-	                         Map<TeamType, List<Location>> spawns) {
-		countdown.cancel();
+	                         Map<TeamType, List<Location>> spawns, PbSession current,
+	                         StatsService.Ticket ticket, Runnable onArenaReserved) {
 		try {
-			game.start(arena, assignment, profile, ConfigSettings.PLAYER_HEALTH_POINTS, spawns, board::removePlayer);
+			game.start(arena, assignment, profile, ConfigSettings.PLAYER_HEALTH_POINTS, spawns, board::removePlayer,
+					name, current == null ? null : current.id, ticket, onArenaReserved);
 		} catch (RuntimeException e) {
 			if (!closed && !game.isRunning()) {
 				long round = game.getRoundId();
@@ -655,13 +702,27 @@ public class PbLobby {
 			PbArena arena = current.rotation.get(index);
 			Map<TeamType, List<Location>> spawns = compatibleSpawns(arena, current.rules, assignment);
 			if (spawns == null) continue;
-			session = current;
+			countdown.cancel();
+			StatsService stats = stats();
+			StatsService.SessionTickets tickets = first && stats != null ? stats.reserveSession() : null;
+			if (first && stats != null && tickets == null) throw persistenceBusy();
+			if (tickets != null) current.ticket = tickets.session;
 			current.waiting = false;
 			current.nextArena = (index + 1) % current.rotation.size();
 			current.previousTeams = assignment;
-			game.setSessionLine(current.progress());
 			try {
-				launchRound(arena, current.rules, assignment, spawns);
+				launchRound(arena, current.rules, assignment, spawns, current,
+						tickets == null ? null : tickets.firstRound, () -> {
+							if (first && current.ticket != null) {
+								current.ticket.checkpointStart(new EventSnapshot(current.id, null, "SESSION", name,
+										current.rules.mode().name(), null, "ABORTED", null, null, current.started,
+										EventSnapshot.UNKNOWN_END, -1, -1, -1,
+										current.totals.persistenceRows(current.history, Map.of(), current.departed, true, false),
+										current.settings.rounds()));
+							}
+							session = current;
+							game.setSessionLine(current.progress());
+						});
 			} catch (RuntimeException e) {
 				if (first && session == current) endSession("Oturum başlatılamadı.");
 				throw e;
@@ -674,6 +735,10 @@ public class PbLobby {
 	private void continueSession() {
 		PbSession current = session;
 		if (closed || current == null || current.paused || game.isRunning()) return;
+		if (!persistenceReady()) {
+			startIntermission(2);
+			return;
+		}
 		if (!current.rules.acceptsRoster(game.size())) {
 			current.waiting = true;
 			updateLobbyBoard();
@@ -699,6 +764,7 @@ public class PbLobby {
 		intermission.cancel();
 		game.setSessionLine("");
 		if (current == null) return;
+		persistSession(current);
 		List<String> ranking = current.totals.rankedPlayers(Integer.MAX_VALUE).stream()
 				.map(id -> current.totals.rank(id) + ". " + PbGame.playerName(id) + " "
 						+ current.totals.getKills(id) + "/" + current.totals.getDeaths(id))
@@ -710,6 +776,23 @@ public class PbLobby {
 			if (!current.rules.freeForAll()) player.sendMessage(teamWins(current));
 			ranking.forEach(player::sendMessage);
 		}
+	}
+
+	private void persistSession(PbSession current) {
+		if (current.ticket == null) return;
+		boolean completed = current.completed >= current.settings.rounds();
+		int ember = current.teamWins.getOrDefault(TeamType.EMBER, 0);
+		int ice = current.teamWins.getOrDefault(TeamType.ICE, 0);
+		String team = completed && !current.rules.freeForAll() && ember != ice
+				? (ember > ice ? TeamType.EMBER : TeamType.ICE).name() : null;
+		List<UUID> ranks = current.totals.rankedPlayers(2);
+		UUID winner = completed && current.rules.freeForAll() && !ranks.isEmpty()
+				&& (ranks.size() == 1 || current.totals.rank(ranks.get(1)) != 1) ? ranks.get(0) : null;
+		current.ticket.submit(new EventSnapshot(current.id, null, "SESSION", name, current.rules.mode().name(),
+				null, completed ? "COMPLETED" : "ABORTED", team, winner, current.started, System.currentTimeMillis(),
+				current.completed, ember, ice,
+				current.totals.persistenceRows(current.history, Map.of(), current.departed, true, completed)));
+		current.ticket = null;
 	}
 
 	private String sessionWinner(PbSession current) {
@@ -728,6 +811,7 @@ public class PbLobby {
 		if (closed) return;
 		PbGame.RoundResult completed = game.takeResult();
 		PbSession current = session;
+		if (current != null && completed != null) current.record(completed);
 		returnMembers(current != null);
 		if (closed) return;
 		if (current == null) {
@@ -743,7 +827,6 @@ public class PbLobby {
 		} else if (completed == null) {
 			endSession("Tur iptal edildi. Oturum sona erdi.");
 		} else {
-			current.record(completed);
 			if (current.completed >= current.settings.rounds()) {
 				endSession("Oturum tamamlandı. " + sessionWinner(current));
 			} else if (!current.rules.acceptsRoster(game.size())) {
@@ -766,7 +849,7 @@ public class PbLobby {
 				if (player == null) {
 					spectators.remove(id);
 					memberships.remove(id);
-					if (session != null) session.roster.remove(id);
+					if (session != null && session.roster.remove(id)) session.departed.add(id);
 				} else if (keepSpectators) {
 					cleanMembership(id, () -> promoteSpectator(player, round));
 				} else {
@@ -779,7 +862,7 @@ public class PbLobby {
 				else {
 					game.removePlayer(id);
 					memberships.remove(id);
-					if (session != null) session.roster.remove(id);
+					if (session != null && session.roster.remove(id)) session.departed.add(id);
 				}
 			}
 		} finally {
@@ -841,7 +924,13 @@ public class PbLobby {
 		try {
 			countdown.cancel();
 			intermission.cancel();
+			PbSession current = session;
 			session = null;
+			if (current != null) {
+				PbGame.RoundResult completed = game.getResult();
+				if (completed != null) current.record(completed);
+				persistSession(current);
+			}
 		} finally {
 			try {
 				game.stopRound();

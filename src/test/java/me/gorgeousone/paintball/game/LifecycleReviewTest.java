@@ -5,6 +5,8 @@ import me.gorgeousone.paintball.GameBoard;
 import me.gorgeousone.paintball.Message;
 import me.gorgeousone.paintball.ConfigSettings;
 import me.gorgeousone.paintball.arena.PbArena;
+import me.gorgeousone.paintball.arena.PbArenaHandler;
+import me.gorgeousone.paintball.command.game.GameJoinCommand;
 import me.gorgeousone.paintball.command.game.GameLeaveCommand;
 import me.gorgeousone.paintball.command.lobby.LobbySetExitCommand;
 import me.gorgeousone.paintball.command.lobby.LobbySetSpawnCommand;
@@ -13,10 +15,16 @@ import me.gorgeousone.paintball.event.ProjectileListener;
 import me.gorgeousone.paintball.kit.AbstractKit;
 import me.gorgeousone.paintball.kit.KitType;
 import me.gorgeousone.paintball.kit.PbKitHandler;
+import me.gorgeousone.paintball.menu.PaintballMenus;
+import me.gorgeousone.paintball.menu.Presentation;
+import me.gorgeousone.paintball.papi.PresentationSnapshots;
 import me.gorgeousone.paintball.team.TeamType;
 import me.gorgeousone.paintball.util.ConfigUtil;
 import me.gorgeousone.paintball.util.LocationUtil;
+import me.gorgeousone.paintball.util.StringUtil;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Server;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -27,18 +35,28 @@ import org.bukkit.UnsafeValues;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.ThrownPotion;
+import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PotionSplashEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemFactory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.scheduler.BukkitTask;
@@ -46,6 +64,7 @@ import org.bukkit.scoreboard.Team;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
@@ -53,6 +72,7 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +112,256 @@ public class LifecycleReviewTest {
 			verify(f.inventory, never()).setContents(any(ItemStack[].class));
 			assertSame(source, f.contents.get());
 			assertFalse(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void commandFromSpawnSnapshotsOnlyTheDestinationInventory() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			ItemStack[] destinationItems = personalInventory(Material.DIAMOND_HELMET, Material.TOTEM_OF_UNDYING);
+			f.join();
+			f.assertWaitingForEntry();
+			verify(f.player, never()).setMetadata(eq(LocationUtil.TELEPORT_MARKER), any());
+			// Model a world inventory hook finishing before the scheduled admission.
+			f.contents.set(destinationItems);
+			f.nextTick.get(0).run();
+			assertSame(f.lobby, f.handler.getLobby(f.id));
+			assertTrue(f.lobby.hasPlayer(f.id));
+			assertTrue(f.backup.exists());
+			f.leave();
+			assertArrayEquals(destinationItems, f.contents.get());
+			assertSame(f.world, f.position.get().getWorld());
+			assertFalse(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void menuFromSpawnUsesTheSameDeferredAdmission() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			Runnable clickLobby = f.openLobbyList();
+
+			when(f.player.hasPermission("paintball.play")).thenReturn(false);
+			clickLobby.run();
+			f.nextTick.get(1).run();
+			verify(f.player, never()).teleport(any(Location.class));
+
+			when(f.player.hasPermission("paintball.play")).thenReturn(true);
+			clickLobby.run();
+			f.nextTick.get(2).run(); // Select Paintball from the lobby list.
+			f.assertWaitingForEntry();
+			assertEquals(4, f.nextTick.size());
+			f.nextTick.get(3).run();
+			assertSame(f.lobby, f.handler.getLobby(f.id));
+			assertTrue(f.lobby.hasPlayer(f.id));
+			assertTrue(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void menuEntryRejectsPlayPermissionRevokedDuringWorldTransfer() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Location spawn = f.beginInSpawn();
+			when(f.player.hasPermission("paintball.play")).thenAnswer(call -> f.position.get().getWorld() == spawn.getWorld());
+			Runnable clickLobby = f.openLobbyList();
+			clickLobby.run();
+			f.nextTick.get(1).run();
+
+			f.assertWaitingForEntry();
+			assertFalse(f.player.hasPermission("paintball.play"));
+			assertEquals(3, f.nextTick.size());
+			f.nextTick.get(2).run();
+
+			f.assertNoEntry();
+			verify(f.player).sendMessage(Presentation.NO_ACCESS);
+		}
+	}
+
+	@Test
+	public void leaveInvalidatesLobbyClickBeforeTheMenuCallbackRuns() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Location spawn = f.beginInSpawn();
+			ItemStack[] original = f.contents.get();
+			Runnable clickLobby = f.openLobbyList();
+			Inventory oldMenu = f.player.getOpenInventory().getTopInventory();
+			clickLobby.run();
+			assertEquals(2, f.nextTick.size());
+			f.assertNoEntry();
+			f.leave();
+
+			for (int i = 1; i < f.nextTick.size(); i++) f.nextTick.get(i).run();
+
+			verify(f.player).closeInventory();
+			assertNotSame(oldMenu, f.player.getOpenInventory().getTopInventory());
+			verify(f.player, never()).teleport(any(Location.class));
+			assertSame(spawn, f.position.get());
+			assertSame(original, f.contents.get());
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void cancelledWorldTransferLeavesInventoryAndOwnershipUntouched() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Location spawn = f.beginInSpawn();
+			ItemStack[] original = f.contents.get();
+			f.teleportAllowed.set(false);
+			f.join();
+			assertSame(spawn, f.position.get());
+			assertTrue(f.nextTick.isEmpty());
+			assertSame(original, f.contents.get());
+			f.assertNoEntry();
+			verify(f.player).sendMessage("Paintball dünyasına geçiş iptal edildi.");
+			f.teleportAllowed.set(true);
+			f.join();
+			f.assertWaitingForEntry();
+		}
+	}
+
+	@Test
+	public void quitInvalidatesCallbackEvenAfterPlayerIsOnlineAgain() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			f.join();
+			f.listener.onPlayerQuit(new PlayerQuitEvent(f.player, ""));
+			Player reconnected = mock(Player.class);
+			f.bukkit.when(() -> Bukkit.getPlayer(f.id)).thenReturn(reconnected);
+			verify(f.nextTickHandles.get(0)).cancel();
+			f.nextTick.get(0).run();
+			verifyNoInteractions(reconnected);
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void leaveCancelsBeforeRosterMembershipExists() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			f.join();
+			f.leave();
+			verify(f.nextTickHandles.get(0)).cancel();
+			verify(f.player).sendMessage("Paintball katılımı iptal edildi.");
+			f.nextTick.get(0).run();
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void staleCallbackCannotConsumeAReplacementEntry() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Location spawn = f.beginInSpawn();
+			f.join();
+			f.join();
+			assertEquals(1, f.nextTick.size());
+			verify(f.player).teleport(any(Location.class));
+			f.leave();
+			f.position.set(spawn);
+			f.join();
+			assertEquals(2, f.nextTick.size());
+			f.nextTick.get(0).run();
+			f.assertWaitingForEntry();
+			f.nextTick.get(1).run();
+			assertTrue(f.lobby.hasPlayer(f.id));
+		}
+	}
+
+	@Test
+	public void leaveInsideWorldTransferPreventsReentrantOrDeferredAdmission() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			when(f.player.teleport(any(Location.class))).thenAnswer(call -> {
+				f.position.set(call.getArgument(0));
+				f.leave();
+				f.join();
+				return true;
+			});
+			f.join();
+			assertTrue(f.nextTick.isEmpty());
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void disableCancelsPendingEntry() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			f.join();
+			Runnable noop = () -> {};
+			Map<String, Object> fields = Map.of("lobbyHandler", f.handler, "stopGlow", noop, "unhookPapi", noop);
+			for (var entry : fields.entrySet()) {
+				Field field = me.gorgeousone.paintball.PaintballPlugin.class.getDeclaredField(entry.getKey());
+				field.setAccessible(true);
+				field.set(f.plugin, entry.getValue());
+			}
+			doCallRealMethod().when(f.plugin).onDisable();
+			f.plugin.onDisable();
+			verify(f.nextTickHandles.get(0)).cancel();
+			f.nextTick.get(0).run();
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void movedLobbySpawnInvalidatesPendingEntry() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			f.join();
+			f.lobby.setJoinSpawn(f.lobby.getJoinSpawn().clone().add(10, 0, 0));
+			f.nextTick.get(0).run();
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void deletedLobbyCannotFinalizeAgainstItsReplacement() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.beginInSpawn();
+			f.join();
+			Location destination = f.lobby.getJoinSpawn();
+			f.handler.deleteLobby(f.lobby);
+			PbLobby replacement = f.handler.createLobby("Paintball", destination);
+			f.nextTick.get(0).run();
+			f.assertNoEntry();
+			assertFalse(replacement.hasPlayer(f.id));
+		}
+	}
+
+	@Test
+	public void leavingTheDestinationWorldInvalidatesPendingEntry() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Location spawn = f.beginInSpawn();
+			f.join();
+			f.position.set(spawn);
+			f.nextTick.get(0).run();
+			assertSame(spawn, f.position.get());
+			f.assertNoEntry();
+		}
+	}
+
+	@Test
+	public void sameWorldCommandAdmitsImmediately() throws Exception {
+		try (Fixture f = new Fixture()) {
+			new GameJoinCommand(f.handler).execute(f.player, new String[] {"test"});
+			assertTrue(f.nextTick.isEmpty());
+			assertTrue(f.lobby.hasPlayer(f.id));
+			assertTrue(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void crossWorldRejoinDuringSessionAdmitsAsSpectator() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.startMatch(RoundRules.Mode.DM, f.opponent(), 5);
+			f.leave();
+			f.position.set(new Location(mock(World.class), 0, 65, 0));
+			new GameJoinCommand(f.handler).execute(f.player, new String[] {"test"});
+			assertNull(f.handler.getLobby(f.id));
+			assertFalse(f.backup.exists());
+			f.nextTick.get(0).run();
+			assertTrue(f.lobby.isSpectating(f.id));
+			assertFalse(f.lobby.getGame().hasPlayer(f.id));
+			assertEquals(GameMode.SPECTATOR, f.mode.get());
 		}
 	}
 
@@ -409,6 +679,21 @@ public class LifecycleReviewTest {
 	}
 
 	@Test
+	public void rejectedSessionDoesNotStartOrPersistAndStandaloneRoundCanStillStart() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.configureMatch(RoundRules.Mode.TDM, f.opponent(), 5);
+			when(f.stats.reserveSession()).thenReturn(null);
+			assertThrows(IllegalStateException.class, f.lobby::startSession);
+			assertEquals(GameState.LOBBYING, f.lobby.getGame().getState());
+			assertTrue(f.snapshots.isEmpty());
+			verify(f.stats, never()).reserve();
+			f.lobby.startGame();
+			assertEquals(GameState.COUNTING_DOWN, f.lobby.getGame().getState());
+			verify(f.stats).reserve();
+		}
+	}
+
+	@Test
 	public void sessionRotatesAfterCleanupAndPromotesLateObserverWithoutWritingBackupsAgain() throws Exception {
 		try (Fixture f = new Fixture()) {
 			PbArena first = f.arena(new Location(f.world, 20, 5, 0));
@@ -541,6 +826,8 @@ public class LifecycleReviewTest {
 			game.getEquip().onClickSlot(opponent, 0, KitType.RIFLE.getGun());
 			game.damagePlayer(opponent, f.player, 20);
 			assertEquals(GameState.OVER, game.getState());
+			assertEquals("Tur sonucu — " + f.player.getName(), game.roundPresentation().outcome());
+			assertEquals("1. " + f.player.getName() + " 2/0", game.roundPresentation().top().get(0));
 			f.resultsTask.get().run();
 			verify(f.commandTrigger).triggerIndividualWinCommands(f.id);
 			verify(f.commandTrigger, never()).triggerPlayerWinCommands(any());
@@ -564,6 +851,15 @@ public class LifecycleReviewTest {
 			f.runCountdown();
 			f.runClock(20);
 			assertEquals(GameState.OVER, f.lobby.getGame().getState());
+			String outcome = "Tur sonucu — Berabere";
+			verify(observer).sendMessage(ChatColor.GOLD + outcome);
+			verify(f.boards.constructed().get(1)).setLine(9, outcome + StringUtil.pad(9));
+			PresentationSnapshots snapshots = f.presentation(f.player, opponent, observer);
+			snapshots.refresh();
+			assertEquals(outcome, snapshots.value(f.id, "round_outcome"));
+			assertEquals(outcome, snapshots.value(observer.getUniqueId(), "round_outcome"));
+			assertTrue(snapshots.value(observer.getUniqueId(), "round_top_1").startsWith("1. "));
+			assertTrue(snapshots.value(observer.getUniqueId(), "round_top_2").startsWith("1. "));
 			f.resultsTask.get().run();
 			assertNull(f.handler.getLobby(observer.getUniqueId()));
 			verify(observer).saveData();
@@ -590,7 +886,106 @@ public class LifecycleReviewTest {
 	}
 
 	@Test
-	public void completedSessionStopFinalizesFrozenRewardsAndYamlOnce() throws Exception {
+	public void roundPresentationUsesModeScoresAndFreezesRankedRows() throws Exception {
+		for (RoundRules.Mode mode : RoundRules.Mode.values()) {
+			try (Fixture f = new Fixture()) {
+				f.mockReviveStand();
+
+				Player opponent = f.opponent();
+				f.startMatch(mode, opponent, 5);
+				PbGame game = f.lobby.getGame();
+				var before = game.roundPresentation();
+				f.lobby.getGame().damagePlayer(opponent, f.player, 20);
+				var after = game.roundPresentation();
+
+				assertEquals(2, before.top().size());
+				assertTrue(before.top().stream().allMatch(row -> row.endsWith("0/0")));
+				assertEquals("1. " + f.player.getName() + " 1/0", after.top().get(0));
+				assertEquals("2. " + opponent.getName() + " 0/1", after.top().get(1));
+				assertThrows(UnsupportedOperationException.class, () -> after.top().add("changed"));
+				switch (mode) {
+					case ELIMINATION:
+						assertTrue(after.score().startsWith("Hayatta Ember "));
+						assertTrue(after.score().contains(" 0"));
+						break;
+					case TDM:
+						assertTrue(after.score().startsWith("Skor Ember "));
+						assertTrue(after.score().endsWith(" / 5"));
+						assertTrue(after.score().contains(" 1"));
+						break;
+					case DM:
+						assertEquals("Eleme sınırı 5", after.score());
+						break;
+				}
+			}
+		}
+	}
+
+	@Test
+	public void chatContextKeepsOnlyColoredRoleAndTeamEvenWithScoredRankings() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player opponent = f.opponent();
+			Player observer = f.opponent();
+			f.startMatch(RoundRules.Mode.TDM, opponent, 5);
+			f.lobby.joinPlayer(observer);
+			PbGame game = f.lobby.getGame();
+			PresentationSnapshots snapshots = f.presentation(f.player, opponent, observer);
+			TeamType team = game.getTeam(f.id).getType();
+			String playerContext = team.prefixColor + "[Oyuncu · " + team.displayName + team.prefixColor + "]§r ";
+			snapshots.refresh();
+			assertEquals(playerContext, snapshots.value(f.id, "chat_context"));
+			assertEquals("§8[İzleyici]§r ", snapshots.value(observer.getUniqueId(), "chat_context"));
+
+			game.damagePlayer(opponent, f.player, 20);
+			snapshots.refresh();
+			assertEquals("1. " + f.player.getName() + " 1/0", snapshots.value(f.id, "round_top_1"));
+			assertEquals(playerContext, snapshots.value(f.id, "chat_context"));
+			assertEquals("§8[İzleyici]§r ", snapshots.value(observer.getUniqueId(), "chat_context"));
+		}
+	}
+
+	@Test
+	public void eliminationResultKeepsFinalScoresOnBothSidebarsAfterWinnerLeaves() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.mockReviveStand();
+			Player opponent = f.opponent();
+			Player observer = f.opponent();
+			f.startMatch(RoundRules.Mode.ELIMINATION, opponent, 5);
+			f.lobby.joinPlayer(observer);
+			PbGame game = f.lobby.getGame();
+			Player winner = game.getTeam(f.id).getType() == TeamType.EMBER ? f.player : opponent;
+			Player loser = winner == f.player ? opponent : f.player;
+			GameBoard board = f.boards.constructed().get(1);
+			PresentationSnapshots snapshots = f.presentation(winner, loser, observer);
+			snapshots.refresh();
+
+			game.damagePlayer(loser, winner, 20);
+			assertEquals(GameState.OVER, game.getState());
+			var completed = game.roundPresentation();
+			assertEquals("Hayatta Ember 1 · Ice 0", completed.score());
+			assertEquals("1. " + winner.getName() + " 1/0", completed.top().get(0));
+			clearInvocations(board);
+			f.lobby.removePlayer(winner, true);
+			assertTrue(f.lobby.isSpectating(observer.getUniqueId()));
+			assertEquals(completed.score(), game.roundPresentation().score());
+			assertEquals("", snapshots.value(observer.getUniqueId(), "round_outcome"));
+			snapshots.refresh();
+			assertEquals(completed.score(), snapshots.value(observer.getUniqueId(), "round_score"));
+			String outcome = "Tur sonucu — " + TeamType.EMBER.displayName;
+			assertEquals(outcome, snapshots.value(observer.getUniqueId(), "round_outcome"));
+			verify(board).setLine(9, outcome + StringUtil.pad(9));
+			assertEquals(completed.top().get(0), snapshots.value(observer.getUniqueId(), "round_top_1"));
+			verify(board).setLine(7, Message.UI_ALIVE_PLAYERS.format(1) + StringUtil.pad(7));
+			verify(board, never()).setLine(7, Message.UI_ALIVE_PLAYERS.format(0) + StringUtil.pad(7));
+			f.verifyStats(winner, 1, 1, 0);
+			f.verifyStats(loser, 0, 0, 1);
+			assertEquals(1, f.snapshots.get(0).emberScore);
+			assertEquals(0, f.snapshots.get(0).iceScore);
+		}
+	}
+
+	@Test
+	public void completedSessionStopFinalizesFrozenRewardsAndSnapshotsOnce() throws Exception {
 		try (Fixture f = new Fixture()) {
 			Player loser = f.opponent();
 			f.startMatch(RoundRules.Mode.TDM, loser);
@@ -608,6 +1003,15 @@ public class LifecycleReviewTest {
 			verify(f.commandTrigger).triggerPlayerLoseCommands(List.of(loser.getUniqueId()));
 			f.verifyStats(f.player, 1, 1, 0);
 			f.verifyStats(loser, 0, 0, 1);
+			var round = f.snapshots.get(0);
+			var session = f.snapshots.get(1);
+			assertEquals("SESSION", session.kind);
+			assertEquals(session.id, round.session);
+			assertEquals("ABORTED", session.status);
+			assertEquals(1, session.completedRounds);
+			var winner = session.participants.stream().filter(row -> row.id.equals(f.id)).findFirst().orElseThrow();
+			assertTrue(winner.departed);
+			assertEquals(1, winner.kills);
 		}
 	}
 
@@ -693,6 +1097,22 @@ public class LifecycleReviewTest {
 			f.lobby.joinPlayer(f.player);
 			assertTrue(f.lobby.isSpectating(f.id));
 			f.runClock(20);
+			String outcome = "Tur sonucu — " + remaining.getName();
+			verify(f.player).sendMessage(ChatColor.GOLD + outcome);
+			GameBoard board = f.boards.constructed().get(1);
+			verify(board).setLine(9, outcome + StringUtil.pad(9));
+			verify(board, atLeastOnce()).setLine(5, ChatColor.GOLD + "Tüm katılımcılar · İlk3(K/D)");
+			PresentationSnapshots snapshots = f.presentation(f.player, remaining);
+			snapshots.refresh();
+			assertEquals(outcome, snapshots.value(f.id, "round_outcome"));
+			assertEquals(outcome, snapshots.value(remaining.getUniqueId(), "round_outcome"));
+			assertEquals("1. " + f.player.getName() + " 1/0", snapshots.value(f.id, "round_top_1"));
+
+			Player lateObserver = f.opponent();
+			f.lobby.joinPlayer(lateObserver);
+			assertTrue(f.lobby.isSpectating(lateObserver.getUniqueId()));
+			verify(lateObserver).sendMessage(outcome);
+
 			f.resultsTask.get().run();
 			verify(f.commandTrigger).triggerIndividualWinCommands(remaining.getUniqueId());
 			verify(f.commandTrigger, never()).triggerIndividualWinCommands(f.id);
@@ -769,7 +1189,9 @@ public class LifecycleReviewTest {
 			assertSame(rejoin ? replacement.get() : original, f.lobby.getMembership(f.id));
 			verifyNoInteractions(f.inventory);
 			verifyNoInteractions(f.commandTrigger);
-			f.config.verify(() -> ConfigUtil.saveConfig(any(), startsWith("player_stats/"), eq(f.plugin)), never());
+			assertTrue(f.snapshots.stream().noneMatch(snapshot -> snapshot.status.equals("COMPLETED")));
+			assertTrue(f.snapshots.stream().anyMatch(snapshot -> snapshot.kind.equals("ROUND")
+					&& snapshot.status.equals("ABORTED")));
 		}
 	}
 
@@ -920,8 +1342,13 @@ public class LifecycleReviewTest {
 		final AtomicReference<Runnable> clockTask = new AtomicReference<>();
 		final AtomicReference<Runnable> lobbyTask = new AtomicReference<>();
 		final AtomicReference<Runnable> resultsTask = new AtomicReference<>();
+		final BukkitScheduler scheduler = mock(BukkitScheduler.class);
+		final List<Runnable> nextTick = new ArrayList<>();
+		final List<BukkitTask> nextTickHandles = new ArrayList<>();
 		final CommandTrigger commandTrigger = mock(CommandTrigger.class);
-		final JavaPlugin plugin = mock(JavaPlugin.class);
+		final me.gorgeousone.paintball.PaintballPlugin plugin = mock(me.gorgeousone.paintball.PaintballPlugin.class);
+		final me.gorgeousone.paintball.stats.StatsService stats = mock(me.gorgeousone.paintball.stats.StatsService.class);
+		final List<me.gorgeousone.paintball.stats.EventSnapshot> snapshots = new java.util.ArrayList<>();
 		final Player player = mock(Player.class);
 		final AtomicReference<ItemStack[]> contents = new AtomicReference<>(new ItemStack[41]);
 		final PbKitHandler kitHandler = mock(PbKitHandler.class);
@@ -933,13 +1360,26 @@ public class LifecycleReviewTest {
 		final MockedConstruction<GameBoard> boards = mockConstruction(GameBoard.class,
 				(board, context) -> when(board.createTeam(anyString(), any())).thenAnswer(call -> mock(Team.class)));
 		final PbLobbyHandler handler;
-		final PbLobby lobby;
+		PbLobby lobby;
 		final PlayerListener listener;
 		final int originalMax = ConfigSettings.MAX_PLAYERS;
 		final int originalMin = ConfigSettings.MIN_PLAYERS;
+		final String originalChatAlive = ConfigSettings.CHAT_PREFIX_ALIVE;
+		final String originalChatDead = ConfigSettings.CHAT_PREFIX_DEAD;
 		final HashMap<Enum<?>, Object> originals = new HashMap<>();
 
+		private me.gorgeousone.paintball.stats.StatsService.Ticket statsTicket() {
+			var ticket = mock(me.gorgeousone.paintball.stats.StatsService.Ticket.class);
+			doAnswer(submit -> { snapshots.add(submit.getArgument(0)); return null; }).when(ticket).submit(any());
+			return ticket;
+		}
+
 		Fixture() throws Exception {
+			when(plugin.stats()).thenReturn(stats);
+			when(stats.canStart()).thenReturn(true);
+			when(stats.reserve()).thenAnswer(call -> statsTicket());
+			when(stats.reserveSession()).thenAnswer(call ->
+					new me.gorgeousone.paintball.stats.StatsService.SessionTickets(statsTicket(), statsTicket()));
 			ConfigSettings.MAX_PLAYERS = 8;
 			ConfigSettings.MIN_PLAYERS = 2;
 			when(plugin.getDataFolder()).thenReturn(directory.getRoot());
@@ -976,13 +1416,14 @@ public class LifecycleReviewTest {
 			kits.when(PbKitHandler::getWaterBombs).thenReturn(new ItemStack(Material.SPLASH_POTION));
 			kits.when(() -> PbKitHandler.getKit(KitType.RIFLE)).thenReturn(mock(AbstractKit.class));
 			config.when(() -> ConfigUtil.loadConfig("lobbies", plugin)).thenReturn(new YamlConfiguration());
-			config.when(() -> ConfigUtil.loadConfig(anyString(), eq("player_stats"), eq(plugin)))
-					.thenAnswer(call -> YamlConfiguration.loadConfiguration(
-							new File(directory.getRoot(), call.getArgument(0) + ".yml")));
-			config.when(() -> ConfigUtil.saveConfig(any(), startsWith("player_stats/"), eq(plugin))).thenCallRealMethod();
 			config.when(() -> ConfigUtil.spawnToYmlString(any(), anyBoolean())).thenReturn("spawn");
-			BukkitScheduler scheduler = mock(BukkitScheduler.class);
 			bukkit.when(Bukkit::getScheduler).thenReturn(scheduler);
+			when(scheduler.runTask(eq(plugin), any(Runnable.class))).thenAnswer(call -> {
+				BukkitTask task = mock(BukkitTask.class);
+				nextTick.add(call.getArgument(1));
+				nextTickHandles.add(task);
+				return task;
+			});
 			when(scheduler.runTaskTimer(eq(plugin), any(Runnable.class), anyLong(), anyLong())).thenAnswer(call -> {
 				long period = call.getArgument(3);
 				if (period == 1) clockTask.set(call.getArgument(1));
@@ -995,6 +1436,7 @@ public class LifecycleReviewTest {
 				return mock(BukkitTask.class);
 			});
 			when(player.getUniqueId()).thenReturn(id);
+			when(player.hasPermission("paintball.play")).thenReturn(true);
 			when(player.getName()).thenReturn("tester");
 			when(player.getLocation()).thenAnswer(call -> position.get());
 			when(player.getWorld()).thenAnswer(call -> position.get().getWorld());
@@ -1021,12 +1463,115 @@ public class LifecycleReviewTest {
 			LocationUtil.createTpMarker(plugin);
 		}
 
+		Location beginInSpawn() {
+			World spawnWorld = mock(World.class);
+			when(spawnWorld.getName()).thenReturn("Spawn");
+			when(world.getName()).thenReturn("paintball");
+			bukkit.when(() -> Bukkit.getWorld("Spawn")).thenReturn(spawnWorld);
+			bukkit.when(() -> Bukkit.getWorld("paintball")).thenReturn(world);
+			Location spawn = new Location(spawnWorld, 0, 65, 0);
+			position.set(spawn);
+			contents.set(personalInventory(Material.IRON_HELMET, Material.SHIELD));
+			handler.deleteLobby(lobby);
+			lobby = handler.createLobby("Paintball", new Location(world, 0, 65, 0));
+			lobby.setExitSpawn(spawn);
+			return spawn;
+		}
+
+		Runnable openLobbyList() throws Exception {
+			Server server = mock(Server.class);
+			PluginManager manager = mock(PluginManager.class);
+			when(plugin.getServer()).thenReturn(server);
+			when(server.getPluginManager()).thenReturn(manager);
+			when(server.getScheduler()).thenReturn(scheduler);
+			when(plugin.stats()).thenReturn(null);
+
+			Inventory crafting = mock(Inventory.class);
+			AtomicReference<Inventory> top = new AtomicReference<>(crafting);
+			InventoryView view = mock(InventoryView.class);
+			when(view.getTopInventory()).thenAnswer(call -> top.get());
+			when(player.getOpenInventory()).thenReturn(view);
+			when(player.openInventory(any(Inventory.class))).thenAnswer(call -> {
+				top.set(call.getArgument(0));
+				return view;
+			});
+			doAnswer(call -> {
+				top.set(crafting);
+				return null;
+			}).when(player).closeInventory();
+			bukkit.when(() -> Bukkit.createInventory(any(InventoryHolder.class), eq(54), anyString()))
+					.thenAnswer(call -> {
+						Inventory menuInventory = mock(Inventory.class);
+						when(menuInventory.getHolder()).thenReturn(call.getArgument(0));
+						when(menuInventory.getSize()).thenReturn(54);
+						return menuInventory;
+					});
+
+			PaintballMenus menus = new PaintballMenus(plugin, handler, mock(PbArenaHandler.class), kitHandler);
+			handler.setMenus(menus);
+			menus.openPlayer(player);
+			ArgumentCaptor<Listener> listener = ArgumentCaptor.forClass(Listener.class);
+			verify(manager).registerEvents(listener.capture(), eq(plugin));
+			var dispatch = listener.getValue().getClass().getMethod("click", InventoryClickEvent.class);
+			dispatch.setAccessible(true);
+			InventoryClickEvent click = mock(InventoryClickEvent.class);
+			when(click.getView()).thenReturn(view);
+			when(click.getClick()).thenReturn(ClickType.LEFT);
+			when(click.getWhoClicked()).thenReturn(player);
+			when(click.getRawSlot()).thenReturn(10);
+			dispatch.invoke(listener.getValue(), click);
+			nextTick.get(0).run();
+			when(click.getRawSlot()).thenReturn(0);
+			return () -> {
+				try {
+					dispatch.invoke(listener.getValue(), click);
+				} catch (ReflectiveOperationException e) {
+					throw new AssertionError(e);
+				}
+			};
+		}
+
+		void join() {
+			new GameJoinCommand(handler).execute(player, new String[] {"Paintball"});
+		}
+
+		void assertWaitingForEntry() {
+			assertEquals(lobby.getJoinSpawn(), position.get());
+			assertNoEntry();
+		}
+
+		void assertNoEntry() {
+			assertNull(handler.getLobby(id));
+			assertFalse(lobby.hasPlayer(id));
+			assertFalse(backup.exists());
+			verify(inventory, never()).setContents(any(ItemStack[].class));
+		}
+
 		void initializeItem(Enum<?> owner, String name) throws Exception {
 			Field field = owner.getClass().getDeclaredField(name);
 			field.setAccessible(true);
 			// The enum is server-initialized in production.
 			originals.put(owner, field.get(owner));
 			field.set(owner, new ItemStack(Material.STONE));
+		}
+
+		PresentationSnapshots presentation(Player... online) {
+			ConfigSettings.CHAT_PREFIX_ALIVE = "%team-color%<%player%>§r";
+			ConfigSettings.CHAT_PREFIX_DEAD = "§7Elendi %team-color%<%player%>§r";
+			Server server = mock(Server.class);
+			when(plugin.getServer()).thenReturn(server);
+			when(server.getOnlinePlayers()).thenAnswer(call -> List.of(online));
+			return new PresentationSnapshots(plugin, handler, stats);
+		}
+
+		void mockReviveStand() {
+			ArmorStand stand = mock(ArmorStand.class);
+			EntityEquipment equipment = mock(EntityEquipment.class);
+			UUID standId = UUID.randomUUID();
+			when(stand.getEquipment()).thenReturn(equipment);
+			when(stand.getUniqueId()).thenReturn(standId);
+			when(world.spawnEntity(any(Location.class), eq(EntityType.ARMOR_STAND))).thenReturn(stand);
+			bukkit.when(() -> Bukkit.getEntity(standId)).thenReturn(stand);
 		}
 
 		void configureMatch(RoundRules.Mode mode, Player opponent, int scoreLimit) {
@@ -1051,15 +1596,15 @@ public class LifecycleReviewTest {
 		}
 
 		void verifyStats(Player recipient, int wins, int kills, int deaths) {
-			String path = "player_stats/" + recipient.getName() + recipient.getUniqueId();
-			File file = new File(directory.getRoot(), path + ".yml");
-			assertTrue(file.isFile());
-			YamlConfiguration stats = YamlConfiguration.loadConfiguration(file);
-			assertEquals(1, stats.getInt("games-played"));
-			assertEquals(wins, stats.getInt("games-won"));
-			assertEquals(kills, stats.getInt("kills"));
-			assertEquals(deaths, stats.getInt("deaths"));
-			config.verify(() -> ConfigUtil.saveConfig(any(), eq(path), eq(plugin)), times(1));
+			var rounds = snapshots.stream().filter(e -> e.kind.equals("ROUND") && e.status.equals("COMPLETED"))
+					.collect(java.util.stream.Collectors.toList());
+			assertEquals(1, rounds.size());
+			var row = rounds.get(0).participants.stream().filter(p -> p.id.equals(recipient.getUniqueId()))
+					.findFirst().orElseThrow();
+			assertEquals(1, row.games);
+			assertEquals(wins, row.wins);
+			assertEquals(kills, row.kills);
+			assertEquals(deaths, row.deaths);
 		}
 
 		void runCountdown() {
@@ -1113,6 +1658,8 @@ public class LifecycleReviewTest {
 		@Override public void close() throws Exception {
 			ConfigSettings.MAX_PLAYERS = originalMax;
 			ConfigSettings.MIN_PLAYERS = originalMin;
+			ConfigSettings.CHAT_PREFIX_ALIVE = originalChatAlive;
+			ConfigSettings.CHAT_PREFIX_DEAD = originalChatDead;
 			boards.close();
 			config.close();
 			kits.close();

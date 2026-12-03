@@ -146,6 +146,7 @@ public class PlayerListener implements Listener {
 	public void onPlayerQuit(PlayerQuitEvent event) {
 		Player player = event.getPlayer();
 		UUID playerId = player.getUniqueId();
+		lobbyHandler.cancelPendingEntry(playerId);
 		PbLobby lobby = lobbyHandler.getLobby(playerId);
 		if (lobby != null) {
 			lobby.removePlayer(player, true);

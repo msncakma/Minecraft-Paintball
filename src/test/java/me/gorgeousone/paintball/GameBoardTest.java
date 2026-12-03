@@ -12,6 +12,7 @@ import java.lang.reflect.Proxy;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
@@ -81,12 +82,33 @@ public class GameBoardTest {
 		assertSame(fixture.previousBoard, fixture.currentBoard);
 	}
 
+	@Test
+	public void externalSidebarStillReceivesPaintballTeamsDuringTeamRounds() {
+		boolean original = ConfigSettings.BUKKIT_SIDEBAR;
+		try {
+			ConfigSettings.BUKKIT_SIDEBAR = false;
+			Fixture fixture = new Fixture();
+			fixture.gameBoard.addPlayer(fixture.player);
+			assertSame(fixture.previousBoard, fixture.currentBoard);
+
+			GameBoard teamBoard = new GameBoard(fixture.matchBoard, 0, true);
+			assertFalse(fixture.sidebarDisplayed);
+			teamBoard.addPlayer(fixture.player);
+			assertSame(fixture.matchBoard, fixture.currentBoard);
+			teamBoard.removePlayer(fixture.player);
+			assertSame(fixture.previousBoard, fixture.currentBoard);
+		} finally {
+			ConfigSettings.BUKKIT_SIDEBAR = original;
+		}
+	}
+
 	private static final class Fixture {
 		private final Scoreboard previousBoard = fake(Scoreboard.class, null);
 		private Scoreboard currentBoard = previousBoard;
 		private String listName = "[VIP] Tester";
 		private ChatColor teamColor;
 		private String teamEntry;
+		private boolean sidebarDisplayed;
 		private final Team team = fake(Team.class, (proxy, method, args) -> {
 			switch (method.getName()) {
 				case "setColor": teamColor = (ChatColor) args[0]; return null;
@@ -100,7 +122,10 @@ public class GameBoardTest {
 		});
 		private final Scoreboard matchBoard = fake(Scoreboard.class, (proxy, method, args) -> {
 			switch (method.getName()) {
-				case "registerNewObjective": return fake(Objective.class, (p, m, a) -> null);
+				case "registerNewObjective": return fake(Objective.class, (p, m, a) -> {
+					if (m.getName().equals("setDisplaySlot")) sidebarDisplayed = true;
+					return null;
+				});
 				case "registerNewTeam": return team;
 				case "getEntryTeam": return args[0].equals(teamEntry) ? team : null;
 				default: throw new AssertionError(method);

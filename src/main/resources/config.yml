@@ -33,3 +33,9 @@ presentation:
     # Restart the isolated development server after changing ownership.
     bukkit-sidebar: true
     external-chat: false
+    # Optional on Paper 1.20.4 with ProtocolLib 5.4.0. Applied at startup.
+    teammate-glow: false
+
+# Restart required to change the backend. MariaDB credentials come from runtime environment variables.
+persistence:
+    backend: local

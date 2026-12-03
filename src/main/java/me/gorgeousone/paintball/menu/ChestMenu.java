@@ -20,6 +20,7 @@ final class ChestMenu implements InventoryHolder {
     private final UUID owner;
     private final Predicate<Player> access;
     private final BooleanSupplier current;
+    private boolean invalidated;
     Inventory inventory;
 
     ChestMenu(UUID owner, Predicate<Player> access, BooleanSupplier current) {
@@ -36,6 +37,16 @@ final class ChestMenu implements InventoryHolder {
         if (!owner.equals(player.getUniqueId()) || !player.hasPermission("paintball.play") || !access.test(player)) {
             throw new IllegalStateException(Presentation.NO_ACCESS);
         }
+    }
+
+    boolean isCurrentView(Player player) {
+        return !invalidated && player.getOpenInventory().getTopInventory() == inventory;
+    }
+
+    void close(Player player) {
+        if (!owner.equals(player.getUniqueId())) return;
+        invalidated = true;
+        player.closeInventory();
     }
 
     void activate(Player player, int slot, ClickType click) {

@@ -19,6 +19,7 @@ import me.gorgeousone.paintball.team.TeamType;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.inventory.InventoryHolder;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,12 +63,17 @@ public final class PaintballMenus {
         }
     }
 
+    public void closeMenu(Player player) {
+        InventoryHolder holder = player.getOpenInventory().getTopInventory().getHolder();
+        if (holder instanceof ChestMenu) ((ChestMenu) holder).close(player);
+    }
+
     public void openPlayer(Player player) {
         PbLobby lobby = lobbies.getLobby(player.getUniqueId());
         ChestMenu menu = chests.create(player, "Oyuncu", EVERYONE, membershipState(player, lobby));
         if (lobby == null) {
             button(menu, 10, Material.ENDER_PEARL, "Lobiye katıl", (p, c) -> lobbyList(p, false, 0),
-                    "Önce lobinin bulunduğu dünyaya git.");
+                    "Bir lobi seç.");
         } else {
             String role = lobby.isSpectating(player.getUniqueId()) ? "İzleyici" : "Katılımcı";
             button(menu, 4, Material.PAPER, role + " · " + lobby.getName(), null, lobby.sessionStatus());
@@ -85,7 +91,7 @@ public final class PaintballMenus {
         button(menu, 33, Material.WRITABLE_BOOK, "İstatistiklerim", (p, c) -> {
             p.closeInventory();
             PlayerStatsCommand.showStats(plugin, p, p);
-        }, "Eleme, ölüm ve tur sonuçlarını sohbetten görüntüle.");
+        }, PlayerStatsCommand.state(plugin, player.getUniqueId()));
         if (ADMIN.test(player)) button(menu, 49, Material.COMPARATOR, "Yönetim", (p, c) -> openAdmin(p, 0));
         player.openInventory(menu.inventory);
     }
@@ -105,11 +111,14 @@ public final class PaintballMenus {
                 "Boş yer varsa devam eden turu izlersin.",
                 "Seride tur bitince lobiye geçersin. Tek tur bitince çıkarsın.");
         button(menu, 31, Material.COMPASS, "İlk adım", null,
-                "Lobinin dünyasına git ve Oyuncu menüsünden katıl.",
+                "Oyuncu menüsünden bir lobiye katıl.",
                 "Kitini seç. Başlangıç için yeterli kadroyu bekle.");
         if (ADMIN.test(player)) {
             List<String> help = new ArrayList<>();
-            if (CONFIGURE.test(player)) help.add("Lobi ayarları için /pb menü yönetim veya /pb session configure.");
+            if (CONFIGURE.test(player)) {
+                help.add("Lobi ayarları için /pb menü yönetim veya /pb session configure.");
+                help.add("Eski istatistik kopyaları için /pb stats-migrate.");
+            }
             if (MODERATE.test(player)) help.add("Lobi yönetiminden tek turu, rastgele takımları veya oturumu seç.");
             button(menu, 33, Material.COMPARATOR, "Yönetim işlemleri", (p, c) -> openAdmin(p, 0),
                     help.toArray(new String[0]));
@@ -134,7 +143,7 @@ public final class PaintballMenus {
                 if (admin) lobbyAdmin(p, lobby);
                 else {
                     p.closeInventory();
-                    lobby.joinPlayer(p);
+                    lobbies.enterLobby(p, lobby);
                 }
             }, "Dünya · " + lobby.getJoinSpawn().getWorld().getName(),
                     Presentation.mode(lobby.getRules().mode()), lobby.sessionStatus());
@@ -315,7 +324,7 @@ public final class PaintballMenus {
                     candidate.add(arena);
                     lobbies.replaceRotation(lobby, candidate);
                     rotation(p, lobby, page);
-                }, "Rotasyonun sonuna ekle.");
+                }, "Rotasyonun sonuna ekle.", neutralSpawnStatus(arena));
             } else {
                 button(menu, i % PAGE_SIZE, Material.MAP, (position + 1) + " · " + arena.getSpacedName(), (p, c) -> {
                     if (c == ClickType.RIGHT) {
@@ -332,12 +341,18 @@ public final class PaintballMenus {
                         lobbies.replaceRotation(lobby, candidate);
                         rotation(p, lobby, page);
                     }
-                }, "Sol tık bir sıra öne al · Sağ tık çıkar");
+                }, "Sol tık bir sıra öne al · Sağ tık çıkar", neutralSpawnStatus(arena));
             }
         }
         pages(menu, page, options.size(), next -> rotation(player, lobby, next));
         back(menu, p -> lobbyAdmin(p, lobby));
         player.openInventory(menu.inventory);
+    }
+
+    private static String neutralSpawnStatus(PbArena arena) {
+        int count = arena.getNeutralSpawns().size();
+        return count == 0 ? "FFA: nötr nokta yok · /pb arena add-spawn <arena> neutral"
+                : "FFA: " + count + " kayıtlı nötr nokta · Güvenlik tur başında kontrol edilir.";
     }
 
     private void profiles(Player player, PbLobby lobby) {

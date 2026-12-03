@@ -35,6 +35,12 @@ public class GameLeaveCommand extends ArgCommand {
 
 	public static void leave(PbLobbyHandler lobbyHandler, Player player, boolean here) {
 		UUID playerId = player.getUniqueId();
+		boolean cancelledEntry = lobbyHandler.cancelPendingEntry(playerId);
+		lobbyHandler.closeMenu(player);
+		if (cancelledEntry) {
+			player.sendMessage("Paintball katılımı iptal edildi.");
+			return;
+		}
 		PbLobby lobby = lobbyHandler.getLobby(playerId);
 		
 		if (lobby == null) {

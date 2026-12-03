@@ -22,17 +22,27 @@ public class GameBoard {
 	
 	private final Scoreboard board;
 	private final Objective objective;
+	private final boolean ownsTeams;
 	private final Map<Integer, String> lines;
 	private final Map<UUID, Scoreboard> previousBoards = new HashMap<>();
 	
 	public GameBoard(int size) {
-		this(Bukkit.getScoreboardManager().getNewScoreboard(), size);
+		this(size, false);
+	}
+
+	public GameBoard(int size, boolean ownsTeams) {
+		this(Bukkit.getScoreboardManager().getNewScoreboard(), size, ownsTeams);
 	}
 
 	GameBoard(Scoreboard board, int size) {
+		this(board, size, false);
+	}
+
+	GameBoard(Scoreboard board, int size, boolean ownsTeams) {
 		this.board = board;
+		this.ownsTeams = ownsTeams;
 		this.objective = board.registerNewObjective("paintball", "dummy");
-		this.objective.setDisplaySlot(DisplaySlot.SIDEBAR);
+		if (ConfigSettings.BUKKIT_SIDEBAR) this.objective.setDisplaySlot(DisplaySlot.SIDEBAR);
 		this.lines = new HashMap<>();
 		
 		for (int lineIdx = 1; lineIdx <= size; ++lineIdx) {
@@ -48,7 +58,7 @@ public class GameBoard {
 	}
 	
 	public void addPlayer(Player player) {
-		if (ConfigSettings.BUKKIT_SIDEBAR && previousBoards.putIfAbsent(player.getUniqueId(), player.getScoreboard()) == null) {
+		if ((ConfigSettings.BUKKIT_SIDEBAR || ownsTeams) && previousBoards.putIfAbsent(player.getUniqueId(), player.getScoreboard()) == null) {
 			player.setScoreboard(board);
 		}
 	}
