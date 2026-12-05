@@ -63,6 +63,10 @@ public class GameStats {
 	public void addKill(UUID shooterId, UUID victimId) {
 		assert playerGuns.containsKey(shooterId);
 		kills.merge(shooterId, 1, Integer::sum);
+		addDeath(victimId);
+	}
+
+	public void addDeath(UUID victimId) {
 		deaths.merge(victimId, 1, Integer::sum);
 	}
 	

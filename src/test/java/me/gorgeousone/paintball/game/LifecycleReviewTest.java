@@ -10,6 +10,7 @@ import me.gorgeousone.paintball.command.game.GameJoinCommand;
 import me.gorgeousone.paintball.command.game.GameLeaveCommand;
 import me.gorgeousone.paintball.command.lobby.LobbySetExitCommand;
 import me.gorgeousone.paintball.command.lobby.LobbySetSpawnCommand;
+import me.gorgeousone.paintball.event.MovementListener;
 import me.gorgeousone.paintball.event.PlayerListener;
 import me.gorgeousone.paintball.event.ProjectileListener;
 import me.gorgeousone.paintball.kit.AbstractKit;
@@ -25,9 +26,11 @@ import me.gorgeousone.paintball.util.StringUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Server;
+import org.bukkit.EntityEffect;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.block.Block;
@@ -44,10 +47,12 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.ThrownPotion;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -800,6 +805,847 @@ public class LifecycleReviewTest {
 			retry.run();
 			assertEquals(GameState.LOBBYING, game.getState());
 			verify(arena).resetSchemAfterRound();
+		}
+	}
+
+	@Test
+	public void teamResultsUseRoundAssignmentsEvenAfterParticipantLeaves() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Location spawn = new Location(f.world, 20, 5, 0);
+			PbArena arena = f.arena(spawn);
+			when(arena.getSpawns(TeamType.EMBER)).thenReturn(List.of(spawn, spawn.clone().add(2, 0, 0)));
+			when(arena.getSpawns(TeamType.ICE)).thenReturn(List.of(spawn.clone().add(8, 0, 0), spawn.clone().add(10, 0, 0)));
+			f.lobby.linkArena(arena);
+			f.lobby.configure(new RoundRules(RoundRules.Mode.TDM, 0, 4, 5, 1, 1, 0), SessionSettings.DEFAULT);
+			Player recipient = f.opponent();
+			Player other = f.opponent();
+			for (Player player : List.of(f.player, recipient, other)) f.lobby.joinPlayer(player);
+			f.lobby.startSession();
+			f.runCountdown();
+			PbGame game = f.lobby.getGame();
+			TeamType departedTeam = game.getTeam(f.id).getType();
+			TeamType recipientTeam = game.getTeam(recipient.getUniqueId()).getType();
+			f.leave();
+			assertNull(game.getTeam(f.id));
+			f.runClock(20);
+
+			assertParticipantResult(recipient, f.player, departedTeam, "0/0");
+			assertParticipantResult(recipient, recipient, recipientTeam, "0/0");
+		}
+	}
+
+	@Test
+	public void teamResultsAndScoresStayRoundSpecificAcrossSession() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player opponent = f.opponent();
+			f.configureMatch(RoundRules.Mode.TDM, opponent, 1);
+			f.lobby.configure(f.lobby.getRules(), new SessionSettings(2, 0, TeamQueue.Policy.BALANCED));
+			f.lobby.startSession();
+			f.runCountdown();
+			PbGame game = f.lobby.getGame();
+			Player winner = game.getTeam(f.id).getType() == TeamType.ICE ? f.player : opponent;
+			Player victim = winner == f.player ? opponent : f.player;
+
+			game.damagePlayer(victim, winner, 20);
+			assertParticipantResult(f.player, winner, TeamType.ICE, "1/0");
+			assertParticipantResult(f.player, victim, TeamType.EMBER, "0/1");
+			f.resultsTask.get().run();
+			f.lobbyTask.get().run();
+			f.runCountdown();
+			assertEquals(TeamType.EMBER, game.getTeam(winner.getUniqueId()).getType());
+			assertEquals(TeamType.ICE, game.getTeam(victim.getUniqueId()).getType());
+			clearInvocations(f.player);
+			game.damagePlayer(victim, winner, 20);
+			assertParticipantResult(f.player, winner, TeamType.EMBER, "1/0");
+			assertParticipantResult(f.player, victim, TeamType.ICE, "0/1");
+
+			var rounds = f.snapshots.stream().filter(row -> row.kind.equals("ROUND")).toList();
+			assertEquals(2, rounds.size());
+			assertEquals(0, rounds.get(0).emberScore);
+			assertEquals(1, rounds.get(0).iceScore);
+			assertEquals(1, rounds.get(1).emberScore);
+			assertEquals(0, rounds.get(1).iceScore);
+		}
+	}
+
+	private static void assertParticipantResult(Player recipient, Player participant, TeamType team, String score) {
+		String name = participant.getName();
+		ArgumentCaptor<String> messages = ArgumentCaptor.forClass(String.class);
+		verify(recipient, atLeastOnce()).sendMessage(messages.capture());
+		List<String> rows = messages.getAllValues().stream().map(ChatColor::stripColor)
+				.filter(line -> line.contains(name) && line.endsWith(score)).toList();
+		assertEquals("Expected one results row for " + name, 1, rows.size());
+		String row = rows.get(0);
+		for (TeamType candidate : TeamType.values()) {
+			assertEquals(row, candidate == team, row.contains(ChatColor.stripColor(candidate.displayName)));
+		}
+	}
+
+	@Test
+	public void respawnDeathFeedbackIsImmediateVictimOnlyAndDeduplicated() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			Player observer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			f.lobby.joinPlayer(observer);
+			PbGame game = f.lobby.getGame();
+			clearInvocations(f.player, killer, observer);
+
+			game.damagePlayer(f.player, killer, 20);
+			game.damagePlayer(f.player, killer, 20);
+
+			String killerName = killer.getName();
+			verify(f.player).sendTitle(eq("Elendin"), argThat(subtitle -> subtitle != null && subtitle.contains(killerName)));
+			verify(f.player, times(1)).sendTitle(anyString(), anyString());
+			verify(killer, never()).sendTitle(anyString(), anyString());
+			verify(observer, never()).sendTitle(anyString(), anyString());
+			verify(f.player, never()).teleport(any(Location.class));
+			verify(f.player, never()).setSpectatorTarget(any());
+			verify(f.player, never()).showPlayer(f.plugin, killer);
+			assertFalse(game.isAlive(f.id));
+
+			f.runClock(20);
+			assertParticipantResult(killer, f.player, null, "0/1");
+			assertParticipantResult(killer, killer, null, "1/0");
+		}
+	}
+
+	@Test
+	public void lethalHitRecordsTeamScoreBeforeShooterLeavesFromSound() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.TDM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			UUID killerId = killer.getUniqueId();
+			TeamType killerTeam = game.getTeam(killerId).getType();
+			doAnswer(call -> {
+				assertFalse(game.isAlive(f.id));
+				assertEquals(1, game.getRoundStats().getDeaths(f.id));
+				assertEquals(1, game.getRoundStats().getKills(killerId));
+				assertEquals(killerTeam == TeamType.EMBER ? "Skor Ember 1 · Ice 0 / 5" : "Skor Ember 0 · Ice 1 / 5",
+						game.roundPresentation().score());
+				game.damagePlayer(f.player, killer, 20);
+				f.lobby.removePlayer(killer, false);
+				return null;
+			}).when(killer).playSound(nullable(Location.class), eq(Sound.ENTITY_EXPERIENCE_ORB_PICKUP), eq(1f), eq(2f));
+
+			game.damagePlayer(f.player, killer, 20);
+
+			assertFalse(game.hasPlayer(killerId));
+			assertEquals(1, game.getRoundStats().getDeaths(f.id));
+			assertEquals(1, game.getRoundStats().getKills(killerId));
+			f.resultsTask.get().run();
+			assertTrue(game.isAlive(f.id));
+		}
+	}
+
+	@Test
+	public void scoreLimitCommitsBeforeFeedbackCanScoreAgainOrRemoveVictim() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.TDM, killer);
+			PbGame game = f.lobby.getGame();
+			AtomicBoolean feedback = new AtomicBoolean();
+			doAnswer(call -> {
+				feedback.set(true);
+				assertEquals(GameState.OVER, game.getState());
+				game.damagePlayer(killer, f.player, 20);
+				f.leave();
+				return null;
+			}).when(killer).playSound(nullable(Location.class), eq(Sound.ENTITY_EXPERIENCE_ORB_PICKUP), eq(1f), eq(2f));
+
+			game.damagePlayer(f.player, killer, 20);
+
+			assertTrue(feedback.get());
+			assertFalse(game.hasPlayer(f.id));
+			f.verifyStats(killer, 1, 1, 0);
+			f.verifyStats(f.player, 0, 0, 1);
+		}
+	}
+
+	@Test
+	public void deathmatchScoreLimitAwardsOnlyTheIndividualKiller() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			Player bystander = f.opponent();
+			f.configureMatch(RoundRules.Mode.DM, killer, 1);
+			f.addThirdDeathmatchSpawn();
+			f.lobby.joinPlayer(bystander);
+			f.lobby.startSession();
+			f.runCountdown();
+			PbGame game = f.lobby.getGame();
+
+			game.damagePlayer(f.player, killer, 20);
+
+			var feedback = inOrder(f.player);
+			feedback.verify(f.player).sendMessage(ChatColor.RED + "Elendin. Seni eleyen: " + killer.getName());
+			feedback.verify(f.player).sendTitle(Message.UI_TITLE_WINNER.format(killer.getName() + ChatColor.WHITE), "");
+			verify(f.player, never()).sendTitle(eq("Elendin"), anyString());
+
+			assertEquals(GameState.OVER, game.getState());
+			assertNull(game.getResult().teamWinner());
+			assertEquals(killer.getUniqueId(), game.getResult().individualWinner());
+			var snapshot = f.snapshots.stream().filter(row -> row.kind.equals("ROUND")).findFirst().orElseThrow();
+			assertNull(snapshot.winningTeam);
+			assertEquals(killer.getUniqueId(), snapshot.winner);
+			f.verifyStats(killer, 1, 1, 0);
+			f.verifyStats(f.player, 0, 0, 1);
+			f.verifyStats(bystander, 0, 0, 0);
+			f.resultsTask.get().run();
+			verify(f.commandTrigger).triggerIndividualWinCommands(killer.getUniqueId());
+			verify(f.commandTrigger, never()).triggerPlayerWinCommands(anyList());
+		}
+	}
+
+	@Test
+	public void nestedNonlethalHitsFromArmorSynchronizeBukkitHealthWithoutDamageTicks() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.PLAYER_HEALTH_POINTS = 4;
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			when(f.inventory.getArmorContents()).thenReturn(new ItemStack[4]);
+			AtomicReference<Double> health = new AtomicReference<>(8.0);
+			doAnswer(call -> {
+				health.set(call.getArgument(0));
+				return null;
+			}).when(f.player).setHealth(anyDouble());
+			AtomicBoolean nested = new AtomicBoolean();
+			doAnswer(call -> {
+				if (nested.compareAndSet(false, true)) game.damagePlayer(f.player, killer, 1);
+				return null;
+			}).when(f.inventory).setArmorContents(any(ItemStack[].class));
+
+			game.damagePlayer(f.player, killer, 1);
+
+			assertTrue(nested.get());
+			assertTrue(game.isAlive(f.id));
+			assertEquals(4.0, health.get(), 0.0);
+		}
+	}
+
+	@Test
+	public void paintballHitUsesFeedbackWithoutDispatchingOrChangingNativeDamageState() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.PLAYER_HEALTH_POINTS = 4;
+			Player shooter = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, shooter, 5);
+			when(f.inventory.getArmorContents()).thenReturn(new ItemStack[4]);
+			when(f.player.getHealth()).thenReturn(8.0);
+			clearInvocations(f.player, f.damageEvents);
+
+			f.lobby.getGame().damagePlayer(f.player, shooter, 1);
+
+			verify(f.player).setHealth(6.0);
+			verify(f.player).playEffect(EntityEffect.HURT);
+			verify(f.world).playSound(any(Location.class), eq(Sound.ENTITY_PLAYER_HURT), eq(1f), eq(1f));
+			verify(f.damageEvents, never()).callEvent(any());
+			verify(f.player, never()).damage(anyDouble());
+			verify(f.player, never()).damage(anyDouble(), any());
+			verify(f.player, never()).setLastDamageCause(any(EntityDamageEvent.class));
+			verify(f.player, never()).setLastDamage(anyDouble());
+			verify(f.player, never()).setNoDamageTicks(anyInt());
+		}
+	}
+
+	@Test
+	public void nativeHealthChangeDuringArmorUpdateSurvivesPaintballHit() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.PLAYER_HEALTH_POINTS = 4;
+			Player shooter = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, shooter, 5);
+			PbGame game = f.lobby.getGame();
+			when(f.inventory.getArmorContents()).thenReturn(new ItemStack[4]);
+			AtomicReference<Double> health = new AtomicReference<>(8.0);
+			when(f.player.getHealth()).thenAnswer(call -> health.get());
+			doAnswer(call -> {
+				health.set(call.getArgument(0));
+				return null;
+			}).when(f.player).setHealth(anyDouble());
+			doAnswer(call -> {
+				f.player.setHealth(5.0);
+				return null;
+			}).when(f.inventory).setArmorContents(any(ItemStack[].class));
+			clearInvocations(f.player);
+
+			game.damagePlayer(f.player, shooter, 1);
+
+			assertEquals(5.0, health.get(), 0.0);
+			verify(f.player, times(1)).setHealth(anyDouble());
+			assertTrue(game.isAlive(f.id));
+			game.damagePlayer(f.player, shooter, 3);
+			assertFalse(game.isAlive(f.id));
+		}
+	}
+
+	@Test
+	public void nestedNonlethalHitsFromSoundApplyCumulativeHealth() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.PLAYER_HEALTH_POINTS = 4;
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			when(f.inventory.getArmorContents()).thenReturn(new ItemStack[4]);
+			AtomicBoolean nested = new AtomicBoolean();
+			doAnswer(call -> {
+				if (nested.compareAndSet(false, true)) game.damagePlayer(f.player, killer, 1);
+				return null;
+			}).when(killer).playSound(nullable(Location.class), eq(Sound.ENTITY_EXPERIENCE_ORB_PICKUP), eq(1f), eq(2f));
+
+			clearInvocations(f.player);
+			game.damagePlayer(f.player, killer, 1);
+
+			var health = inOrder(f.player);
+			health.verify(f.player).setHealth(2.0 * (ConfigSettings.PLAYER_HEALTH_POINTS - 1));
+			health.verify(f.player).setHealth(2.0 * (ConfigSettings.PLAYER_HEALTH_POINTS - 2));
+			verify(f.player, times(2)).setHealth(anyDouble());
+			assertTrue(game.isAlive(f.id));
+		}
+	}
+
+	@Test
+	public void nestedLethalHitFromHurtSoundLeavesNoLaterHealthWrite() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ConfigSettings.PLAYER_HEALTH_POINTS = 4;
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			when(f.inventory.getArmorContents()).thenReturn(new ItemStack[4]);
+			doAnswer(call -> {
+				game.damagePlayer(f.player, killer, 20);
+				return null;
+			}).when(f.world).playSound(any(Location.class), eq(Sound.ENTITY_PLAYER_HURT), eq(1f), eq(1f));
+
+			clearInvocations(f.player);
+			game.damagePlayer(f.player, killer, 1);
+
+			var feedback = inOrder(f.player, f.world);
+			feedback.verify(f.player).setHealth(2.0 * (ConfigSettings.PLAYER_HEALTH_POINTS - 1));
+			feedback.verify(f.world).playSound(any(Location.class), eq(Sound.ENTITY_PLAYER_HURT), eq(1f), eq(1f));
+			verify(f.player, times(1)).setHealth(anyDouble());
+			assertFalse(game.isAlive(f.id));
+			assertEquals(1, game.getRoundStats().getDeaths(f.id));
+		}
+	}
+
+	@Test
+	public void respawnDeathWithoutAnotherKillerUsesGenericFeedbackAndAwardsNoKill() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player opponent = f.opponent();
+			f.startMatch(RoundRules.Mode.TDM, opponent, 5);
+			PbGame game = f.lobby.getGame();
+			clearInvocations(f.player, opponent);
+
+			// The debug kill entry point represents a forced death without another attacker.
+			game.damagePlayer(f.player, f.player, 9001);
+
+			String victimName = f.player.getName();
+			String opponentName = opponent.getName();
+			verify(f.player).sendTitle(eq("Elendin"), argThat(subtitle ->
+					subtitle != null && !subtitle.contains(victimName) && !subtitle.contains(opponentName)));
+			verify(opponent, never()).sendTitle(anyString(), anyString());
+			assertFalse(game.isAlive(f.id));
+			assertEquals(0, game.getRoundStats().getKills(f.id));
+			assertEquals(1, game.getRoundStats().getDeaths(f.id));
+			assertEquals("Skor Ember 0 · Ice 0 / 5", game.roundPresentation().score());
+		}
+	}
+
+	@Test
+	public void respawnVictimLosesKitWhenShooterSoundEndsRound() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+			f.contents.set(original);
+			Player shooter = f.opponent();
+			Player otherVictim = f.opponent();
+			f.configureMatch(RoundRules.Mode.DM, shooter, 2);
+			f.addThirdDeathmatchSpawn();
+			f.lobby.joinPlayer(otherVictim);
+			f.lobby.startSession();
+			f.runCountdown();
+			f.trackRoundInventory();
+			f.contents.set(personalInventory(Material.LEATHER_HELMET, Material.SNOWBALL));
+			byte[] saved = java.nio.file.Files.readAllBytes(f.backup.toPath());
+			PbGame game = f.lobby.getGame();
+			AtomicBoolean nested = new AtomicBoolean();
+			doAnswer(call -> {
+				if (nested.compareAndSet(false, true)) {
+					assertEquals(GameState.RUNNING, game.getState());
+					assertFalse(game.isAlive(f.id));
+					game.damagePlayer(otherVictim, shooter, 20);
+					assertEquals(GameState.OVER, game.getState());
+					assertArrayEquals(new ItemStack[41], f.contents.get());
+				}
+				return null;
+			}).when(shooter).playSound(nullable(Location.class), eq(Sound.ENTITY_EXPERIENCE_ORB_PICKUP), eq(1f), eq(2f));
+
+			game.damagePlayer(f.player, shooter, 20);
+
+			assertTrue(nested.get());
+			assertEquals(GameState.OVER, game.getState());
+			assertEquals(shooter.getUniqueId(), game.getResult().individualWinner());
+			assertFalse(game.isAlive(f.id));
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			assertArrayEquals(saved, java.nio.file.Files.readAllBytes(f.backup.toPath()));
+			f.verifyStats(shooter, 1, 2, 0);
+			f.verifyStats(f.player, 0, 0, 1);
+			f.verifyStats(otherVictim, 0, 0, 1);
+			f.leave();
+			assertArrayEquals(original, f.contents.get());
+			assertFalse(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void deathHideFinishesAcrossScoreLimitOnlyWhileVictimIsStillOwned() throws Exception {
+		for (boolean leaves : List.of(false, true)) {
+			try (Fixture f = new Fixture()) {
+				ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+				f.contents.set(original);
+				Player shooter = f.opponent();
+				Player otherVictim = f.opponent();
+				f.configureMatch(RoundRules.Mode.DM, shooter, 2);
+				f.addThirdDeathmatchSpawn();
+				f.lobby.joinPlayer(otherVictim);
+				f.lobby.startSession();
+				f.runCountdown();
+				PbGame game = f.lobby.getGame();
+				clearInvocations(shooter, otherVictim);
+				doAnswer(call -> {
+					game.damagePlayer(otherVictim, shooter, 20);
+					assertEquals(GameState.OVER, game.getState());
+					if (leaves) {
+						f.leave();
+						assertArrayEquals(original, f.contents.get());
+					}
+					return null;
+				}).when(f.player).setFlying(true);
+
+				game.damagePlayer(f.player, shooter, 20);
+
+				assertEquals(GameState.OVER, game.getState());
+				assertEquals(!leaves, game.hasPlayer(f.id));
+				verify(shooter, times(leaves ? 0 : 1)).hidePlayer(f.plugin, f.player);
+				verify(otherVictim, times(leaves ? 0 : 1)).hidePlayer(f.plugin, f.player);
+				if (leaves) assertArrayEquals(original, f.contents.get());
+			}
+		}
+	}
+
+	@Test
+	public void waitingForRespawnClearsKitAndPreservesPersonalBackupThroughQuitAndJoin() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+			f.contents.set(original);
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			var backup = f.backup.toPath();
+			byte[] saved = java.nio.file.Files.readAllBytes(backup);
+			f.trackRoundInventory();
+			f.contents.set(personalInventory(Material.LEATHER_HELMET, Material.SNOWBALL));
+
+			game.damagePlayer(f.player, killer, 20);
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			assertArrayEquals(saved, java.nio.file.Files.readAllBytes(backup));
+			f.resultsTask.get().run();
+			assertTrue(game.isAlive(f.id));
+			assertEquals(KitType.RIFLE.getGun(), f.contents.get()[0]);
+
+			game.damagePlayer(f.player, killer, 20);
+			Runnable staleRespawn = f.resultsTask.get();
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			f.teleportAllowed.set(false);
+			f.listener.onPlayerQuit(new PlayerQuitEvent(f.player, ""));
+			assertArrayEquals(saved, java.nio.file.Files.readAllBytes(backup));
+			f.teleportAllowed.set(true);
+			f.listener.onPlayerJoin(new PlayerJoinEvent(f.player, ""));
+			assertFalse(f.backup.exists());
+			staleRespawn.run();
+			assertArrayEquals(original, f.contents.get());
+		}
+	}
+
+	@Test
+	public void roundEndingEliminationClearsKitBeforeResultsAndRestoresOnExit() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+			f.contents.set(original);
+			f.mockReviveStand();
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.ELIMINATION, killer);
+			f.trackRoundInventory();
+			f.contents.set(personalInventory(Material.LEATHER_HELMET, Material.SNOWBALL));
+			byte[] saved = java.nio.file.Files.readAllBytes(f.backup.toPath());
+			PbGame game = f.lobby.getGame();
+
+			game.damagePlayer(f.player, killer, 20);
+
+			assertEquals(GameState.OVER, game.getState());
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			assertArrayEquals(saved, java.nio.file.Files.readAllBytes(f.backup.toPath()));
+			f.leave();
+			assertArrayEquals(original, f.contents.get());
+			assertFalse(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void lastKnockoutClearsVictimKitWhenEliminatedTeammateLeavesDuringTeleport() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+			f.contents.set(original);
+			PbGame game = startFourPlayerElimination(f);
+			var team = game.getTeam(f.id);
+			Player victim = Bukkit.getPlayer(team.getPlayers().stream().filter(id -> !id.equals(f.id)).findFirst().orElseThrow());
+			Player enemy = Bukkit.getPlayer(game.playerIds().stream().filter(id -> !team.hasPlayer(id)).findFirst().orElseThrow());
+			PlayerInventory victimInventory = victim.getInventory();
+			f.mockReviveStand();
+			game.damagePlayer(f.player, enemy, 20);
+			assertEquals(GameState.RUNNING, game.getState());
+			assertFalse(game.isAlive(f.id));
+			assertEquals(KitType.RIFLE.getGun(), f.contents.get()[0]);
+			// Round equipment and the team loadout both write the gun into slot zero.
+			verify(victimInventory, times(2)).setItem(0, KitType.RIFLE.getGun());
+			clearInvocations(victimInventory);
+
+			AtomicBoolean leftDuringTeleport = new AtomicBoolean();
+			doAnswer(call -> {
+				if (leftDuringTeleport.compareAndSet(false, true)) {
+					assertFalse(game.isAlive(victim.getUniqueId()));
+					assertEquals(GameState.RUNNING, game.getState());
+					f.leave();
+					assertEquals(GameState.OVER, game.getState());
+					assertArrayEquals(original, f.contents.get());
+				}
+				return true;
+			}).when(victim).teleport(any(Location.class));
+
+			game.damagePlayer(victim, enemy, 20);
+
+			assertTrue(leftDuringTeleport.get());
+			assertEquals(GameState.OVER, game.getState());
+			assertEquals(team.getType() == TeamType.ICE ? TeamType.EMBER : TeamType.ICE, game.getResult().teamWinner());
+			assertFalse(game.hasPlayer(f.id));
+			assertTrue(game.hasPlayer(victim.getUniqueId()));
+			verify(victimInventory).setContents(argThat(items -> java.util.Arrays.equals(new ItemStack[41], items)));
+			assertArrayEquals(original, f.contents.get());
+			assertFalse(f.backup.exists());
+		}
+	}
+
+	@Test
+	public void nestedLethalHitDuringLastKnockoutTeleportCannotReverseWinner() throws Exception {
+		try (Fixture f = new Fixture()) {
+			f.mockReviveStand();
+			Player enemy = f.opponent();
+			f.startMatch(RoundRules.Mode.ELIMINATION, enemy);
+			PbGame game = f.lobby.getGame();
+			TeamType winner = game.getTeam(enemy.getUniqueId()).getType();
+			AtomicBoolean nested = new AtomicBoolean();
+			when(f.player.teleport(any(Location.class))).thenAnswer(call -> {
+				nested.set(true);
+				assertFalse(game.isAlive(f.id));
+				game.damagePlayer(enemy, f.player, 20);
+				f.position.set(call.getArgument(0));
+				return true;
+			});
+
+			game.damagePlayer(f.player, enemy, 20);
+
+			assertTrue(nested.get());
+			assertEquals(GameState.OVER, game.getState());
+			assertEquals(winner, game.getResult().teamWinner());
+			f.verifyStats(enemy, 1, 1, 0);
+			f.verifyStats(f.player, 0, 0, 1);
+		}
+	}
+
+	@Test
+	public void lastKnockoutKeepsKitWhenTeammateRevivesDuringTeleport() throws Exception {
+		try (Fixture f = new Fixture()) {
+			PbGame game = startFourPlayerElimination(f);
+			var team = game.getTeam(f.id);
+			Player teammate = Bukkit.getPlayer(team.getPlayers().stream().filter(id -> !id.equals(f.id)).findFirst().orElseThrow());
+			Player enemy = Bukkit.getPlayer(game.playerIds().stream().filter(id -> !team.hasPlayer(id)).findFirst().orElseThrow());
+			ArmorStand firstStand = f.mockReviveStand();
+			game.damagePlayer(teammate, enemy, 20);
+
+			ArmorStand secondStand = f.mockReviveStand();
+			doAnswer(call -> {
+				// Debug revival can be requested by the player being knocked out.
+				game.revivePlayer(firstStand, f.player);
+				f.position.set(call.getArgument(0));
+				return true;
+			}).when(f.player).teleport(any(Location.class));
+			game.damagePlayer(f.player, enemy, 20);
+
+			assertEquals(GameState.RUNNING, game.getState());
+			assertTrue(game.isAlive(teammate.getUniqueId()));
+			assertFalse(game.isAlive(f.id));
+			assertEquals(KitType.RIFLE.getGun(), f.contents.get()[0]);
+			game.revivePlayer(secondStand, teammate);
+			assertTrue(game.isAlive(f.id));
+			assertEquals(KitType.RIFLE.getGun(), f.contents.get()[0]);
+		}
+	}
+
+	@Test
+	public void cancelledReviveCanRetryAndReentrantClaimCreditsOnlyOnce() throws Exception {
+		try (Fixture f = new Fixture()) {
+			PbGame game = startFourPlayerElimination(f);
+			var team = game.getTeam(f.id);
+			Player teammate = Bukkit.getPlayer(team.getPlayers().stream().filter(id -> !id.equals(f.id)).findFirst().orElseThrow());
+			Player enemy = Bukkit.getPlayer(game.playerIds().stream().filter(id -> !team.hasPlayer(id)).findFirst().orElseThrow());
+			ArmorStand stand = f.mockReviveStand();
+			game.damagePlayer(f.player, enemy, 20);
+
+			f.teleportAllowed.set(false);
+			game.revivePlayer(stand, teammate);
+			assertFalse(game.isAlive(f.id));
+			assertEquals(0, reviveCount(game, teammate));
+			assertTrue(team.hasReviveSkelly(stand));
+			verify(stand, never()).remove();
+
+			clearInvocations(f.player);
+			AtomicBoolean nested = new AtomicBoolean();
+			doAnswer(call -> {
+				if (nested.compareAndSet(false, true)) game.revivePlayer(stand, teammate);
+				f.position.set(call.getArgument(0));
+				return true;
+			}).when(f.player).teleport(any(Location.class));
+			game.revivePlayer(stand, teammate);
+			game.revivePlayer(stand, teammate);
+
+			assertTrue(nested.get());
+			assertTrue(game.isAlive(f.id));
+			assertFalse(team.hasReviveSkelly(stand));
+			assertEquals(1, reviveCount(game, teammate));
+			verify(f.player, times(1)).teleport(any(Location.class));
+			verify(stand, times(1)).remove();
+		}
+	}
+
+	@Test
+	public void pauseDuringRevivePreservesStandAndLetsHealerRetry() throws Exception {
+		try (Fixture f = new Fixture()) {
+			PbGame game = startFourPlayerElimination(f, true);
+			var team = game.getTeam(f.id);
+			Player teammate = Bukkit.getPlayer(team.getPlayers().stream().filter(id -> !id.equals(f.id)).findFirst().orElseThrow());
+			Player enemy = Bukkit.getPlayer(game.playerIds().stream().filter(id -> !team.hasPlayer(id)).findFirst().orElseThrow());
+			ArmorStand stand = f.mockReviveStand();
+			game.damagePlayer(f.player, enemy, 20);
+			AtomicBoolean pause = new AtomicBoolean(true);
+			doAnswer(call -> {
+				if (pause.getAndSet(false)) f.lobby.pauseSession();
+				return null;
+			}).when(f.player).setCollidable(true);
+
+			game.revivePlayer(stand, teammate);
+
+			assertTrue(game.isPaused());
+			assertFalse(game.isAlive(f.id));
+			assertTrue(team.hasReviveSkelly(stand));
+			assertEquals(0, reviveCount(game, teammate));
+			verify(stand, never()).remove();
+
+			f.lobby.resumeSession();
+			game.revivePlayer(stand, teammate);
+
+			assertTrue(game.isAlive(f.id));
+			assertFalse(team.hasReviveSkelly(stand));
+			assertEquals(1, reviveCount(game, teammate));
+			verify(stand).remove();
+		}
+	}
+
+	private PbGame startFourPlayerElimination(Fixture f) {
+		return startFourPlayerElimination(f, false);
+	}
+
+	private PbGame startFourPlayerElimination(Fixture f, boolean session) {
+		Location spawn = new Location(f.world, 20, 5, 0);
+		PbArena arena = f.arena(spawn);
+		when(arena.getSpawns(TeamType.EMBER)).thenReturn(List.of(spawn, spawn.clone().add(4, 0, 0)));
+		when(arena.getSpawns(TeamType.ICE)).thenReturn(List.of(spawn.clone().add(8, 0, 0), spawn.clone().add(12, 0, 0)));
+		f.lobby.linkArena(arena);
+		f.lobby.configure(new RoundRules(RoundRules.Mode.ELIMINATION, 2, 4, 5, 1, 1, 0), SessionSettings.DEFAULT);
+		f.trackRoundInventory();
+		f.lobby.joinPlayer(f.player);
+		for (int i = 0; i < 3; i++) f.lobby.joinPlayer(f.opponent());
+		if (session) f.lobby.startSession();
+		else f.lobby.startGame();
+		f.runCountdown();
+		return f.lobby.getGame();
+	}
+
+	private int reviveCount(PbGame game, Player healer) {
+		return game.getRoundStats().persistenceRows(Set.of(healer.getUniqueId()), Map.of(), Set.of(), false, false)
+				.get(0).revives;
+	}
+
+	@Test
+	public void pauseFromRespawnTeleportKeepsPlayerFrozenUntilSuccessfulResume() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			game.damagePlayer(f.player, killer, 20);
+			AtomicBoolean pause = new AtomicBoolean(true);
+			doAnswer(call -> {
+				if (pause.getAndSet(false)) f.lobby.pauseSession();
+				f.position.set(call.getArgument(0));
+				return true;
+			}).when(f.player).teleport(any(Location.class));
+
+			f.resultsTask.get().run();
+
+			assertTrue(game.isPaused());
+			assertFalse(game.isAlive(f.id));
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			MovementListener movement = new MovementListener(f.handler);
+			Location from = f.position.get().clone();
+			Location destination = from.clone().add(1, 2, 3);
+			destination.setYaw(90);
+			destination.setPitch(25);
+			PlayerMoveEvent frozen = new PlayerMoveEvent(f.player, from, destination.clone());
+			movement.onMove(frozen);
+			Location looking = from.clone();
+			looking.setYaw(90);
+			looking.setPitch(25);
+			assertEquals(looking, frozen.getTo());
+			assertFalse(frozen.isCancelled());
+
+			f.lobby.resumeSession();
+			PlayerMoveEvent waiting = new PlayerMoveEvent(f.player, from, destination.clone());
+			movement.onMove(waiting);
+			assertEquals(looking, waiting.getTo());
+			f.resultsTask.get().run();
+			assertTrue(game.isAlive(f.id));
+			PlayerMoveEvent moving = new PlayerMoveEvent(f.player, from, destination.clone());
+			movement.onMove(moving);
+			assertEquals(destination, moving.getTo());
+			assertFalse(moving.isCancelled());
+		}
+	}
+
+	@Test
+	public void pauseDuringKitOnFinalRespawnAttemptDefersWithoutAborting() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			f.trackRoundInventory();
+			game.damagePlayer(f.player, killer, 20);
+			f.teleportAllowed.set(false);
+			f.resultsTask.get().run(); // Consume the genuine failure retry.
+			f.teleportAllowed.set(true);
+			AtomicBoolean pause = new AtomicBoolean(true);
+			doAnswer(call -> {
+				ItemStack[] updated = f.contents.get().clone();
+				updated[0] = call.getArgument(1);
+				f.contents.set(updated);
+				if (pause.getAndSet(false)) f.lobby.pauseSession();
+				return null;
+			}).when(f.inventory).setItem(eq(0), nullable(ItemStack.class));
+
+			f.resultsTask.get().run();
+
+			assertTrue(game.isPaused());
+			assertEquals(GameState.RUNNING, game.getState());
+			assertFalse(game.isAlive(f.id));
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			f.lobby.resumeSession();
+			f.resultsTask.get().run();
+			assertTrue(game.isAlive(f.id));
+			assertEquals(KitType.RIFLE.getGun(), f.contents.get()[0]);
+		}
+	}
+
+	@Test
+	public void roundEndingDuringRespawnKitWriteClearsTemporaryKit() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			f.trackRoundInventory();
+			game.damagePlayer(f.player, killer, 20);
+			doAnswer(call -> {
+				f.runClock(20);
+				ItemStack[] updated = f.contents.get().clone();
+				updated[0] = call.getArgument(1);
+				f.contents.set(updated);
+				return null;
+			}).when(f.inventory).setItem(eq(0), nullable(ItemStack.class));
+
+			f.resultsTask.get().run();
+
+			assertEquals(GameState.OVER, game.getState());
+			assertTrue(game.hasPlayer(f.id));
+			assertFalse(game.isAlive(f.id));
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+		}
+	}
+
+	@Test
+	public void kitWriteExceptionAfterPauseClearsTemporaryKitAndAllowsRespawnRetry() throws Exception {
+		try (Fixture f = new Fixture()) {
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			PbGame game = f.lobby.getGame();
+			f.trackRoundInventory();
+			game.damagePlayer(f.player, killer, 20);
+			AtomicBoolean pause = new AtomicBoolean(true);
+			doAnswer(call -> {
+				ItemStack[] updated = f.contents.get().clone();
+				updated[0] = call.getArgument(1);
+				f.contents.set(updated);
+				if (pause.getAndSet(false)) {
+					f.lobby.pauseSession();
+					throw new IllegalStateException("kit write failed");
+				}
+				return null;
+			}).when(f.inventory).setItem(eq(0), nullable(ItemStack.class));
+
+			f.resultsTask.get().run();
+
+			assertTrue(game.isPaused());
+			assertFalse(game.isAlive(f.id));
+			assertArrayEquals(new ItemStack[41], f.contents.get());
+			f.lobby.resumeSession();
+			f.resultsTask.get().run();
+			assertTrue(game.isAlive(f.id));
+			assertEquals(KitType.RIFLE.getGun(), f.contents.get()[0]);
+		}
+	}
+
+	@Test
+	public void leaveFromRespawnKitCallbackKeepsRestoredInventory() throws Exception {
+		try (Fixture f = new Fixture()) {
+			ItemStack[] original = personalInventory(Material.IRON_HELMET, Material.SHIELD);
+			f.contents.set(original);
+			Player killer = f.opponent();
+			f.startMatch(RoundRules.Mode.DM, killer, 5);
+			f.trackRoundInventory();
+			PbGame game = f.lobby.getGame();
+			game.damagePlayer(f.player, killer, 20);
+
+			AtomicBoolean left = new AtomicBoolean();
+			doAnswer(call -> {
+				ItemStack[] updated = f.contents.get().clone();
+				updated[0] = call.getArgument(1);
+				f.contents.set(updated);
+				if (left.compareAndSet(false, true)) f.leave();
+				return null;
+			}).when(f.inventory).setItem(eq(0), nullable(ItemStack.class));
+
+			f.resultsTask.get().run();
+
+			assertTrue(left.get());
+			assertFalse(game.hasPlayer(f.id));
+			assertFalse(game.isAlive(f.id));
+			assertFalse(f.backup.exists());
+			assertArrayEquals(original, f.contents.get());
 		}
 	}
 
@@ -1566,6 +2412,7 @@ public class LifecycleReviewTest {
 		final AtomicReference<Runnable> lobbyTask = new AtomicReference<>();
 		final AtomicReference<Runnable> resultsTask = new AtomicReference<>();
 		final BukkitScheduler scheduler = mock(BukkitScheduler.class);
+		final PluginManager damageEvents = mock(PluginManager.class);
 		final List<Runnable> nextTick = new ArrayList<>();
 		final List<BukkitTask> nextTickHandles = new ArrayList<>();
 		final CommandTrigger commandTrigger = mock(CommandTrigger.class);
@@ -1588,6 +2435,7 @@ public class LifecycleReviewTest {
 		final int originalMax = ConfigSettings.MAX_PLAYERS;
 		final int originalMin = ConfigSettings.MIN_PLAYERS;
 		final int originalCountdown = ConfigSettings.COUNTDOWN_SECS;
+		final int originalHealth = ConfigSettings.PLAYER_HEALTH_POINTS;
 		final List<BossBar> timerBars = new ArrayList<>();
 		final String originalChatAlive = ConfigSettings.CHAT_PREFIX_ALIVE;
 		final String originalChatDead = ConfigSettings.CHAT_PREFIX_DEAD;
@@ -1600,6 +2448,7 @@ public class LifecycleReviewTest {
 		}
 
 		Fixture() throws Exception {
+			bukkit.when(Bukkit::getPluginManager).thenReturn(damageEvents);
 			when(plugin.stats()).thenReturn(stats);
 			when(stats.canStart()).thenReturn(true);
 			when(stats.reserve()).thenAnswer(call -> statsTicket());
@@ -1697,6 +2546,34 @@ public class LifecycleReviewTest {
 			lobby = handler.createLobby("test", origin.clone());
 			listener = new PlayerListener(plugin, handler, kitHandler);
 			LocationUtil.createTpMarker(plugin);
+		}
+
+		void trackRoundInventory() {
+			doAnswer(call -> {
+				ItemStack[] updated = contents.get().clone();
+				java.util.Arrays.fill(updated, 0, 36, null);
+				contents.set(updated);
+				return null;
+			}).when(inventory).clear();
+			doAnswer(call -> {
+				ItemStack[] updated = contents.get().clone();
+				updated[call.getArgument(0, Integer.class)] = call.getArgument(1);
+				contents.set(updated);
+				return null;
+			}).when(inventory).setItem(anyInt(), nullable(ItemStack.class));
+			doAnswer(call -> {
+				ItemStack[] updated = contents.get().clone();
+				ItemStack[] armor = call.getArgument(0);
+				for (int i = 0; i < 4; i++) updated[36 + i] = armor == null ? null : armor[i];
+				contents.set(updated);
+				return null;
+			}).when(inventory).setArmorContents(nullable(ItemStack[].class));
+			doAnswer(call -> {
+				ItemStack[] updated = contents.get().clone();
+				updated[40] = call.getArgument(0);
+				contents.set(updated);
+				return null;
+			}).when(inventory).setItemInOffHand(nullable(ItemStack.class));
 		}
 
 		Location beginInSpawn() {
@@ -1800,14 +2677,16 @@ public class LifecycleReviewTest {
 			return new PresentationSnapshots(plugin, handler, stats);
 		}
 
-		void mockReviveStand() {
+		ArmorStand mockReviveStand() {
 			ArmorStand stand = mock(ArmorStand.class);
 			EntityEquipment equipment = mock(EntityEquipment.class);
 			UUID standId = UUID.randomUUID();
 			when(stand.getEquipment()).thenReturn(equipment);
+			when(stand.getLocation()).thenReturn(origin.clone());
 			when(stand.getUniqueId()).thenReturn(standId);
 			when(world.spawnEntity(any(Location.class), eq(EntityType.ARMOR_STAND))).thenReturn(stand);
 			bukkit.when(() -> Bukkit.getEntity(standId)).thenReturn(stand);
+			return stand;
 		}
 
 		BossBar onlyTimerBar() {
@@ -1838,6 +2717,13 @@ public class LifecycleReviewTest {
 					new SessionSettings(2, 0, TeamQueue.Policy.PRESERVE));
 			lobby.joinPlayer(player);
 			lobby.joinPlayer(opponent);
+		}
+
+		void addThirdDeathmatchSpawn() {
+			PbArena arena = lobby.getArenas().get(0);
+			List<Location> spawns = new ArrayList<>(arena.getNeutralSpawns());
+			spawns.add(spawns.get(0).clone().add(16, 0, 0));
+			when(arena.getNeutralSpawns()).thenReturn(spawns);
 		}
 
 		void startMatch(RoundRules.Mode mode, Player opponent) {
@@ -1914,6 +2800,7 @@ public class LifecycleReviewTest {
 			ConfigSettings.MAX_PLAYERS = originalMax;
 			ConfigSettings.MIN_PLAYERS = originalMin;
 			ConfigSettings.COUNTDOWN_SECS = originalCountdown;
+			ConfigSettings.PLAYER_HEALTH_POINTS = originalHealth;
 			ConfigSettings.CHAT_PREFIX_ALIVE = originalChatAlive;
 			ConfigSettings.CHAT_PREFIX_DEAD = originalChatDead;
 			boards.close();

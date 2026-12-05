@@ -29,7 +29,6 @@ import java.util.UUID;
  * Also handles players joining and leaving the server regarding inventory saving.
  */
 public class PlayerListener implements Listener {
-	
 	private final JavaPlugin plugin;
 	private final PbLobbyHandler lobbyHandler;
 	private final PbKitHandler kitHandler;
@@ -75,7 +74,7 @@ public class PlayerListener implements Listener {
 		LocationUtil.tpTick(player, destination, plugin,
 				() -> lobby.hasMembership(id, membership) && game.getRoundId() == round && game.getState() == state);
 	}
-	
+
 	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
 	public void onOwnedWorldChange(PlayerTeleportEvent event) {
 		if (event.getTo() == null || event.getFrom().getWorld().equals(event.getTo().getWorld())) return;

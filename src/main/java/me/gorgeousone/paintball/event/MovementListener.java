@@ -8,9 +8,10 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 
 /**
- * Listener to keep players at spawn positions in the countdown phase of a game.
+ * Limits movement during countdowns, pauses and respawn waits.
  */
 public class MovementListener implements Listener {
 	
@@ -25,14 +26,18 @@ public class MovementListener implements Listener {
 		Player player = event.getPlayer();
 		PbGame game = lobbyHandler.getGame(player.getUniqueId());
 		
-		if (game == null || (game.getState() != GameState.COUNTING_DOWN && !game.isPaused())) {
-			return;
-		}
-		Location from = event.getFrom();
 		Location to = event.getTo();
-		if (to == null || event instanceof org.bukkit.event.player.PlayerTeleportEvent) return;
-		to.setX(from.getX());
-		to.setZ(from.getZ());
-		event.setTo(to);
+		if (game == null || to == null || event instanceof PlayerTeleportEvent) return;
+		GameState state = game.getState();
+		boolean waitingForRespawn = game.getRules().respawns()
+				&& (state == GameState.RUNNING || state == GameState.OVER)
+				&& !game.isAlive(player.getUniqueId());
+		if (waitingForRespawn || state == GameState.COUNTING_DOWN || game.isPaused()) {
+			Location from = event.getFrom();
+			to.setX(from.getX());
+			if (waitingForRespawn) to.setY(from.getY());
+			to.setZ(from.getZ());
+			event.setTo(to);
+		}
 	}
 }
